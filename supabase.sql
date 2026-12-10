@@ -143,6 +143,42 @@ drop policy if exists borrar_imagen on storage.objects;
 create policy borrar_imagen on storage.objects for delete to authenticated using (
   bucket_id = 'imagenes' and ((storage.foldername(name))[1] = auth.uid()::text or public.es_admin()));
 
+-- SOLO EL DUEÑO (JaredManzana) puede borrar cuentas y cambiar rangos.
+-- Pegar TODO en Supabase → SQL Editor → Run.
+
+alter table public.perfiles add column if not exists dueno boolean not null default false;
+
+create or replace function public.es_dueno() returns boolean
+language sql stable security definer set search_path = public as
+$$ select exists (select 1 from perfiles where id = auth.uid() and dueno) $$;
+
+create or replace function public.cuidar_perfil() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  -- desde la página (desde el SQL Editor se puede todo)
+  if auth.uid() is not null then
+    new.dueno := old.dueno;
+    if not es_admin() then new.bloqueado := old.bloqueado; end if;
+    if not es_dueno() then new.rol := old.rol; new.nombre := old.nombre; end if;
+    if old.dueno then new.rol := 'admin'; new.bloqueado := false; end if;
+  end if;
+  return new;
+end $$;
+
+create or replace function public.borrar_cuenta(cuenta uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not es_dueno() then raise exception 'Solo el dueño puede borrar cuentas'; end if;
+  if cuenta = auth.uid() then raise exception 'No puedes borrar tu propia cuenta'; end if;
+  delete from auth.users where id = cuenta;
+end $$;
+revoke execute on function public.borrar_cuenta(uuid) from public, anon;
+grant execute on function public.borrar_cuenta(uuid) to authenticated;
+
+update public.perfiles set dueno = true, rol = 'admin', bloqueado = false where lower(nombre) = 'jaredmanzana';
+
+select nombre as dueno_de_la_pagina from public.perfiles where dueno;
+
 -- CONTENIDO INICIAL
 insert into public.cosas (id, tipo, dueno, datos) values ('p1', 'posts', null, $j${"title":"¡Bienvenidos a la comunidad!","text":"Este es nuestro rincón de la mazmorra. Aquí van las noticias y los anuncios.\n\nCrea tu cuenta para comentar, reaccionar, pedir mods, subir tus partidas y escribir guías.","cover":"sewers","video":"","pinned":true}$j$::jsonb) on conflict (id) do nothing;
 insert into public.cosas (id, tipo, dueno, datos) values ('p2', 'posts', null, $j${"title":"¿Qué mod quieres que traduzcamos?","text":"Entra a «Pedidos», escribe el tuyo o vota por el que más te guste. El más votado va primero.","cover":"mage","video":"","pinned":false}$j$::jsonb) on conflict (id) do nothing;
@@ -152,6 +188,6 @@ insert into public.cosas (id, tipo, dueno, datos) values ('e1', 'polls', null, $
 insert into public.cosas (id, tipo, dueno, datos) values ('c1', 'channels', null, $j${"name":"Mi canal","desc":"Edita este canal desde el panel de admin.","link":"","video":"","av":0}$j$::jsonb) on conflict (id) do nothing;
 insert into public.cosas (id, tipo, dueno, datos) values ('c2', 'channels', null, $j${"name":"Canal de un colega","desc":"Edita este canal desde el panel de admin.","link":"","video":"","av":3}$j$::jsonb) on conflict (id) do nothing;
 insert into public.cosas (id, tipo, dueno, datos) values ('g1', 'guides', null, $j${"title":"Consejos para tus primeras partidas","cat":"Principiantes","text":"1. No bebas pociones desconocidas en medio de una pelea.\n2. Usa las puertas para pelear contra un enemigo a la vez.\n3. Guarda comida para los pisos de abajo.\n4. Mejora un arma y una armadura antes de repartir tus pergaminos."}$j$::jsonb) on conflict (id) do nothing;
-insert into public.cosas (id, tipo, dueno, datos) values ('config', 'config', null, $j${"whatsapp":"","games":"https://jaredmanzana.github.io/Juegos_de_Mesa/"}$j$::jsonb) on conflict (id) do nothing;
+insert into public.cosas (id, tipo, dueno, datos) values ('config', 'config', null, $j${"whatsapp":""}$j$::jsonb) on conflict (id) do nothing;
 
 select 'LISTO' as resultado;

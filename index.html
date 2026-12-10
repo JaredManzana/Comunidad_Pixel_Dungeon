@@ -646,6 +646,7 @@ const COVERS = { sewers:'Alcantarillas', prison:'Prisión', caves:'Cuevas', city
 
 /* ---------- DATOS ---------- */
 const KEY = 'cpd-datos-v1';
+const GAMES = 'https://jaredmanzana.github.io/Juegos_de_Mesa/';
 const alive = h => Date.now() - h.ts < 864e5;
 function seed() {
   const now = Date.now();
@@ -671,7 +672,7 @@ function seed() {
     stories: [{ id: 'h1', uid: 'admin', ts: now, text: '¡Ya puedes subir historias! Duran 24 horas.', img: '', bg: 'sewers', mob: 'rat', walk: true }],
     comments: [],
     reactions: {},
-    config: { whatsapp: '', games: 'https://jaredmanzana.github.io/Juegos_de_Mesa/' }
+    config: { whatsapp: '' }
   };
 }
 let D;
@@ -679,8 +680,6 @@ function load() {
   try { D = JSON.parse(localStorage.getItem(KEY)); } catch (e) { D = null; }
   if (!D || !D.users) D = seed();
   D.opinions = D.opinions || [];
-  // el enlace viejo de juegos dejó de funcionar al cambiar el usuario de GitHub
-  if (/jaredstudios\.github\.io/i.test(D.config.games)) D.config.games = seed().config.games;
   D.stories = D.stories || seed().stories;
   // las historias duran 24 horas
   D.stories.filter(h => !alive(h)).forEach(h => delete D.reactions[h.id]);
@@ -772,13 +771,13 @@ async function pull() {
   const [people, things, marks] = await Promise.all([readAll('perfiles', 'creado,id'), readAll('cosas', 'creado,id'), readAll('marcas', 'destino,clase,usuario')]);
   const d = { users: [], reactions: {}, config: { ...seed().config } };
   LISTS.forEach(k => { d[k] = []; });
-  d.users = people.map(p => ({ id: p.id, name: p.nombre, role: p.rol, blocked: p.bloqueado, ts: Date.parse(p.creado), ...cleanProfile(p.datos) }));
+  d.users = people.map(p => ({ id: p.id, name: p.nombre, role: p.rol, owner: p.dueno === true, blocked: p.bloqueado, ts: Date.parse(p.creado), ...cleanProfile(p.datos) }));
   // dueño de lo que viene de fábrica
   d.users.push({ id: 'admin', name: 'Admin', role: 'admin', av: 1, blocked: false, ts: Date.parse(things[0]?.creado) || Date.now(), virtual: true });
   const byId = new Map();
   for (const r of things) {
     if (r.tipo === 'config') {
-      d.config = { whatsapp: str(r.datos?.whatsapp), games: str(r.datos?.games) || d.config.games };
+      d.config = { whatsapp: str(r.datos?.whatsapp) };
       continue;
     }
     if (!safeId(r.id) || !Object.hasOwn(SHAPE, r.tipo)) continue;
@@ -1268,6 +1267,14 @@ const PAGES = {
 let modFilter = 'todos', guideFilter = 'Todas';
 const GUIDE_CATS = ['Principiantes', 'Héroes', 'Jefes', 'Objetos', 'Mods', 'Otros'];
 
+// el dueño es el único que da rangos y borra cuentas
+const isOwner = () => !!ME && (online() ? ME.owner === true : ME.id === 'admin');
+function userRow(u) {
+  const other = u.id !== ME.id && !u.owner;
+  const btn = (a, text) => `<button class="btn alt sm" data-a="${a}" data-id="${u.id}">${text}</button>`;
+  return `<div><span class="row">${avatar(u.av)}<b>${esc(u.name)}</b>${u.owner ? '<span class="tag hot">DUEÑO</span>' : u.role === 'admin' ? '<span class="tag">ADMIN</span>' : ''}${u.blocked ? '<span class="tag">Bloqueado</span>' : ''}</span>${other ? `<span class="row">${isOwner() ? btn('role', u.role === 'admin' ? 'Quitar admin' : 'Subir a admin') : ''}${btn('block', u.blocked ? 'Desbloquear' : 'Bloquear')}${isOwner() ? btn('delUser', '🗑️ Borrar cuenta') : ''}</span>` : ''}</div>`;
+}
+
 const VIEWS = {
   inicio() {
     const posts = [...D.posts, ...D.opinions].sort((a, b) => (!!b.pinned - !!a.pinned) || (b.ts - a.ts));
@@ -1327,10 +1334,9 @@ const VIEWS = {
     (D.channels.length ? `<div class="grid">${D.channels.map(c => `<div class="card">${channelBlock(c, true)}</div>`).join('')}</div>` : empty('amulet', 'No hay canales todavía.')) + waButton();
   },
   juegos() {
-    const g = url(D.config.games);
     return sign('bomb', 'Juegos para pasar el rato', 'Cuando la mazmorra te gane, relájate un poco.') +
     `<div class="card post"><img class="cover" src="${A.rogue}" alt=""><div class="in"><h3>Juegos Amigos</h3><p>Batalla Naval, Pueblos y Caminos y lo que vayamos agregando. Juega con tus amigos desde el navegador.</p>
-    ${g ? `<a class="btn full" style="margin-top:12px" href="${esc(g)}" target="_blank" rel="noopener">${img('sword')}¡A jugar!</a>` : ''}</div></div>`;
+    <a class="btn full" style="margin-top:12px" href="${GAMES}" target="_blank" rel="noopener">${img('sword')}¡A jugar!</a></div></div>`;
   },
   creditos() {
     return sign('key', 'Créditos', 'Al César lo que es del César.') +
@@ -1344,11 +1350,11 @@ const VIEWS = {
     const reported = D.comments.filter(c => c.reports?.length), pending = D.photos.filter(p => !p.ok);
     return sign('ankh', 'Panel de administrador', 'Aquí controlas la comunidad.') +
     `<div class="card"><h3>Publicar</h3><div class="row" style="margin-top:8px">${[['posts', 'Anuncio'], ['mods', 'Mod'], ['polls', 'Encuesta'], ['channels', 'Canal']].map(([k, n]) => `<button class="btn sm" data-a="new" data-kind="${k}">+ ${n}</button>`).join('')}</div></div>
-    <form class="card" data-f="config"><h3>Enlaces</h3><label for="cw">Grupo de WhatsApp</label><input id="cw" name="whatsapp" type="url" placeholder="https://chat.whatsapp.com/…" value="${esc(D.config.whatsapp)}"><label for="cg">Página de juegos</label><input id="cg" name="games" type="url" value="${esc(D.config.games)}"><button class="btn sm" style="margin-top:10px">Guardar enlaces</button></form>
+    <form class="card" data-f="config"><h3>Grupo de WhatsApp</h3><label for="cw">Enlace de invitación</label><input id="cw" name="whatsapp" type="url" placeholder="https://chat.whatsapp.com/…" value="${esc(D.config.whatsapp)}"><button class="btn sm" style="margin-top:10px">Guardar enlace</button></form>
     <div class="card admin-list"><h3>Capturas por revisar (${pending.length})</h3>${pending.map(p => `<div><button class="link" data-a="photo" data-id="${p.id}">${esc(p.text)} — ${esc(user(p.uid).name)}</button><span class="row"><button class="btn sm" data-a="approve" data-id="${p.id}">Aprobar</button><button class="btn alt sm" data-a="del" data-kind="photos" data-id="${p.id}">Borrar</button></span></div>`).join('')}</div>
     <div class="card admin-list"><h3>Publicaciones reportadas (${allPosts().filter(p => p.reports?.length).length})</h3>${allPosts().filter(p => p.reports?.length).map(p => `<div><span style="min-width:0;overflow-wrap:anywhere"><b>${esc(user(p.uid).name)}:</b> ${esc(p.title || p.text || '(imagen)')}</span><span class="row"><button class="btn alt sm" data-a="keepPost" data-id="${p.id}">Está bien</button><button class="btn sm" data-a="del" data-kind="${D.opinions.includes(p) ? 'opinions' : 'posts'}" data-id="${p.id}">Borrar</button></span></div>`).join('')}</div>
     <div class="card admin-list"><h3>Comentarios reportados (${reported.length})</h3>${reported.map(c => `<div><span style="min-width:0;overflow-wrap:anywhere"><b>${esc(user(c.uid).name)}:</b> ${esc(c.text)}</span><span class="row"><button class="btn alt sm" data-a="keep" data-id="${c.id}">Está bien</button><button class="btn sm" data-a="delComment" data-id="${c.id}">Borrar</button></span></div>`).join('')}</div>
-    <div class="card admin-list"><h3>Usuarios (${D.users.filter(u => !u.virtual).length})</h3>${D.users.filter(u => !u.virtual).map(u => `<div><span class="row">${avatar(u.av)}<b>${esc(u.name)}</b>${u.role === 'admin' ? '<span class="tag">ADMIN</span>' : ''}${u.blocked ? '<span class="tag">Bloqueado</span>' : ''}</span>${u.id !== ME.id ? `<span class="row"><button class="btn alt sm" data-a="role" data-id="${u.id}">${u.role === 'admin' ? 'Quitar admin' : 'Hacer admin'}</button><button class="btn alt sm" data-a="block" data-id="${u.id}">${u.blocked ? 'Desbloquear' : 'Bloquear'}</button></span>` : ''}</div>`).join('')}</div>`;
+    <div class="card admin-list"><h3>Usuarios (${D.users.filter(u => !u.virtual).length})</h3>${D.users.filter(u => !u.virtual).map(userRow).join('')}</div>`;
   }
 };
 
@@ -1685,7 +1691,25 @@ const ACT = {
     save(); play('gold'); setTimeout(() => { refresh(); celebrate(before); }, 100);
   },
   approve: d => { if (!isAdmin()) return; D.photos.find(x => x.id === d.id).ok = true; save(); refresh(); toast('Captura aprobada.', 'gem'); },
-  role: d => { if (!isAdmin()) return; const u = user(d.id); u.role = u.role === 'admin' ? 'user' : 'admin'; save(); render(); },
+  role: d => {
+    if (!isOwner() || d.id === ME.id) return;
+    const u = user(d.id);
+    u.role = u.role === 'admin' ? 'user' : 'admin'; save(); render();
+    toast(u.role === 'admin' ? `${u.name} ahora es admin.` : `${u.name} ya no es admin.`, 'crown');
+  },
+  delUser: async d => {
+    if (!isOwner() || d.id === ME.id) return;
+    const u = user(d.id);
+    if (!confirm(`¿Borrar la cuenta de ${u.name}? Se borra todo lo que publicó y no se puede deshacer.`)) return;
+    if (online()) {
+      try {
+        await queue;
+        await api('/rest/v1/rpc/borrar_cuenta', { body: { cuenta: d.id } });
+        await refreshData(true);
+      } catch (e) { console.error(e); return toast('No se pudo borrar la cuenta.'); }
+    } else { D.users = D.users.filter(x => x.id !== d.id); save(); render(); }
+    toast('Cuenta borrada.', 'skull');
+  },
   block: d => { if (!isAdmin()) return; const u = user(d.id); u.blocked = !u.blocked; save(); render(); }
 };
 
@@ -1760,7 +1784,7 @@ const SUBMIT = {
   },
   config(form, v) {
     if (!isAdmin()) return;
-    D.config.whatsapp = v.whatsapp.trim(); D.config.games = v.games.trim(); save(); render(); toast('Enlaces guardados.', 'key');
+    D.config.whatsapp = v.whatsapp.trim(); save(); render(); toast('Enlace guardado.', 'key');
   },
   async content(form, v) {
     const kind = form.dataset.kind, id = form.dataset.id, F = FORMS[kind];
