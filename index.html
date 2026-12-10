@@ -470,6 +470,15 @@ a.plink:hover{color:var(--title);text-decoration:underline}
 /* la escala la pone fit() en el código; los altos se corrigen con --z */
 aside{max-height:calc(100vh / var(--z,1) - 96px)}
 .box{max-height:calc(92vh / var(--z,1));max-height:calc(92dvh / var(--z,1))}
+
+/* imágenes subidas */
+.av.photo img{transform:none;object-position:center;image-rendering:auto}
+.p-cover.own{background:var(--of) center/cover;image-rendering:auto}
+.had{display:flex;align-items:center;gap:10px;margin-top:8px}
+.had[hidden]{display:none}
+.had img{width:96px;height:60px;object-fit:cover;border:2px solid var(--gold)}
+.had label{display:flex;align-items:center;gap:6px;margin:0}
+.had input{width:auto}
 </style>
 </head>
 <body>
@@ -740,21 +749,21 @@ const biome = v => Object.hasOwn(BIOMES, str(v)) ? v : '';
 const critterName = v => Object.hasOwn(MOBS, str(v)) ? v : '';
 const coverName = v => Object.hasOwn(COVERS, str(v)) ? v : 'sewers';
 const SHAPE = {
-  posts: { title: str, text: str, cover: coverName, video: str, pinned: bool },
+  posts: { title: str, text: str, cover: coverName, img: pic, video: str, pinned: bool },
   opinions: { text: str, img: pic, bg: v => biome(v), mob: v => critterName(v), walk: bool, edited: bool, pinned: bool },
   stories: { text: str, img: pic, bg: v => biome(v), mob: v => critterName(v), walk: bool },
-  mods: { name: str, version: str, platforms: v => ['android', 'pc', 'ambos'].includes(v) ? v : 'ambos', lang: str, author: str, cover: coverName, desc: str, changes: str, apk: str, jar: str, downloads: num },
+  mods: { name: str, version: str, platforms: v => ['android', 'pc', 'ambos'].includes(v) ? v : 'ambos', lang: str, author: str, cover: coverName, img: pic, desc: str, changes: str, apk: str, jar: str, downloads: num },
   requests: { title: str, text: str, status: str },
   polls: { q: str, options: v => Array.isArray(v) ? v.map(String) : [], open: bool },
   photos: { text: str, src: pic, ok: bool },
   guides: { title: str, cat: str, text: str },
-  channels: { name: str, desc: str, link: str, video: str, av: face },
+  channels: { name: str, desc: str, link: str, video: str, av: face, img: pic },
   comments: { target: ref, parent: ref, text: str }
 };
 const LISTS = Object.keys(SHAPE);
 const cleanProfile = p => ({
   av: face(p?.av), bio: str(p?.bio).slice(0, 200), hero: str(p?.hero).slice(0, 20),
-  cover: biome(p?.cover), pet: critterName(p?.pet),
+  cover: biome(p?.cover), coverImg: pic(p?.coverImg), pet: critterName(p?.pet),
   got: Array.isArray(p?.got) ? p.got.filter(safeId) : [],
   saved: Array.isArray(p?.saved) ? p.saved.filter(safeId) : []
 });
@@ -815,8 +824,8 @@ function flatten(d) {
   things.set('config', { tipo: 'config', datos: JSON.stringify(d.config) });
   for (const u of d.users) {
     if (u.virtual) continue;
-    const { av, got, saved, bio, cover, pet, hero } = u;
-    people.set(u.id, JSON.stringify({ rol: u.role, bloqueado: u.blocked, datos: { av, got, saved, bio, cover, pet, hero } }));
+    const { av, got, saved, bio, cover, coverImg, pet, hero } = u;
+    people.set(u.id, JSON.stringify({ rol: u.role, bloqueado: u.blocked, datos: { av, got, saved, bio, cover, coverImg, pet, hero } }));
   }
   return { things, marks, people };
 }
@@ -846,7 +855,8 @@ async function send(was, now) {
 }
 // las fotos van al almacén de imágenes; en la base queda solo el enlace
 async function uploadImages() {
-  const pending = [...D.opinions.map(x => [x, 'img']), ...D.stories.map(x => [x, 'img']), ...D.photos.map(x => [x, 'src'])]
+  const pending = [...D.opinions.map(x => [x, 'img']), ...D.stories.map(x => [x, 'img']), ...D.photos.map(x => [x, 'src']),
+    ...[...D.posts, ...D.mods, ...D.channels].map(x => [x, 'img']), ...D.users.filter(u => u.id === session?.user).map(u => [u, 'coverImg'])]
     .filter(([x, k]) => x[k]?.startsWith('data:'));
   for (const [x, k] of pending) {
     const blob = await (await fetch(x[k])).blob();
@@ -982,6 +992,9 @@ const myBadges = () => ME ? BADGES.filter(b => b.ok()).length : 0;
 
 /* ---------- piezas ---------- */
 const avatar = n => `<span class="av">${img('av' + (n % 6))}</span>`;
+// imagen subida si la hay; si no, una del juego
+const coverSrc = x => esc(x.img || A[x.cover] || A.sewers);
+const channelPic = c => c.img ? `<span class="av photo"><img src="${esc(c.img)}" alt=""></span>` : avatar(c.av);
 const profileLink = (u, inner) => u.id ? `<a class="plink" href="#u-${u.id}" title="Ver perfil">${inner}</a>` : inner;
 const who = (id, ts, extra = '') => {
   const u = user(id);
@@ -1029,7 +1042,7 @@ function videoCard(c) {
     : `<div class="video"><img src="${A.city}" alt=""><span class="play"></span></div><p class="muted">Todavía no hay video puesto.</p>`;
 }
 function channelBlock(c, full) {
-  return `<div class="channel"><div class="who">${avatar(c.av)}<div><b>${esc(c.name)}</b><span class="muted">${esc(c.desc)}</span></div></div>
+  return `<div class="channel"><div class="who">${channelPic(c)}<div><b>${esc(c.name)}</b><span class="muted">${esc(c.desc)}</span></div></div>
   <div style="margin:8px 0">${videoCard(c)}</div>
   ${url(c.link) ? `<a class="btn yt full sm" href="${esc(url(c.link))}" target="_blank" rel="noopener">Ir al canal</a>` : '<button class="btn alt full sm" data-a="soon">Enlace pronto</button>'}
   ${full ? adminBtns('channels', c.id) : ''}</div>`;
@@ -1071,7 +1084,7 @@ let draft = null;
 const allPosts = () => [...D.posts, ...D.opinions];
 function announceCard(p) {
   return `<article class="card post" id="p-${p.id}"><div class="in">${who(p.uid, p.ts, p.pinned ? ' · 📌 fijado' : '')}<h3>${esc(p.title)}</h3><p class="text">${esc(p.text)}</p></div>
-  ${ytId(p.video) ? `<a class="video" style="border:0;border-radius:0" href="${esc(url(p.video))}" target="_blank" rel="noopener"><img src="https://i.ytimg.com/vi/${ytId(p.video)}/hqdefault.jpg" alt="Ver video"><span class="play"></span></a>` : A[p.cover] ? `<img class="cover" src="${A[p.cover]}" alt="">` : ''}
+  ${ytId(p.video) ? `<a class="video" style="border:0;border-radius:0" href="${esc(url(p.video))}" target="_blank" rel="noopener"><img src="https://i.ytimg.com/vi/${ytId(p.video)}/hqdefault.jpg" alt="Ver video"><span class="play"></span></a>` : p.img || A[p.cover] ? `<img class="cover" src="${coverSrc(p)}" alt="">` : ''}
   <div class="in">${reactBar(p.id)}${postActions(p)}${comments(p.id)}${adminBtns('posts', p.id)}</div></article>`;
 }
 const anyCard = p => D.opinions.includes(p) ? opinionCard(p) : announceCard(p);
@@ -1227,7 +1240,7 @@ function profileView() {
     requests: () => requests.length ? requests.map(r => `<div class="card"><h3>${esc(r.title)}</h3><p class="text">${esc(r.text)}</p><p class="muted">▲ ${Object.keys(r.votes).length} · <span class="tag">${esc(r.status)}</span></p></div>`).join('') : empty('scroll', 'Sin pedidos todavía.')
   };
   return `<div class="card profile">
-    <div class="p-cover" style="--of:url(${A['room_' + cover]})"><span class="p-place">${BIOMES[cover].n}</span>${critter}</div>
+    <div class="p-cover ${u.coverImg ? 'own' : ''}" style="--of:url(${u.coverImg ? esc(u.coverImg) : A['room_' + cover]})"><span class="p-place">${BIOMES[cover].n}</span>${critter}</div>
     <div class="p-head"><span class="p-photo">${avatar(u.av)}<i title="Nivel">${L.level}</i></span>
       <div class="p-name"><h2>${esc(u.name)} ${u.role === 'admin' ? '<span class="tag">ADMIN</span>' : ''}</h2><p class="p-rank">${L.rank}</p></div></div>
     <p class="p-bio">${u.bio ? esc(u.bio) : `<span class="muted">${own ? 'Cuenta algo sobre ti con «Editar perfil».' : 'Todavía no escribió su descripción.'}</span>`}</p>
@@ -1245,7 +1258,7 @@ const HEROES = ['Guerrero', 'Mago', 'Pícaro', 'Cazadora', 'Duelista', 'Clérigo
 let pdraft = null;
 function profileModal() {
   if (!needUser()) return;
-  pdraft = { bio: ME.bio || '', av: ME.av, cover: ME.cover || 'sewers', pet: ME.pet || '', hero: ME.hero || '' };
+  pdraft = { bio: ME.bio || '', av: ME.av, cover: ME.cover || 'sewers', coverImg: ME.coverImg || '', pet: ME.pet || '', hero: ME.hero || '' };
   const btn = (f, k, html, label = '') => `<button type="button" class="${String(pdraft[f]) === String(k) ? 'on' : ''}" data-a="pdraft" data-f2="${f}" data-k="${k}" ${label ? `title="${label}" aria-label="${label}"` : ''}>${html}</button>`;
   const face = m => { const [w, h, n] = MOBS[m]; return `<span class="face" style="--img:url(${A['mob_' + m]});--w:${w * 3};--h:${h * 3};--n:${n}"></span>`; };
   openModal(() => `<h2>Editar perfil</h2><form data-f="profile">
@@ -1253,10 +1266,21 @@ function profileModal() {
     <label>Tu foto</label><div class="pick">${[0, 1, 2, 3, 4, 5].map(i => btn('av', i, avatar(i), 'Héroe ' + (i + 1))).join('')}</div>
     <label>Tu héroe favorito</label><div class="pick">${HEROES.map(h => btn('hero', h, h)).join('')}</div>
     <label>Portada</label><div class="pick">${Object.keys(BIOMES).map(k => btn('cover', k, BIOMES[k].n.replace(/^(Las|La|Los) /, ''))).join('')}</div>
+    <label for="pCover">O sube tu propia portada</label><input id="pCover" type="file" accept="image/*">
+    <div class="had" id="pCoverHad" ${pdraft.coverImg ? '' : 'hidden'}><img src="${esc(pdraft.coverImg)}" alt=""><button type="button" class="link" data-a="noCover">Quitar mi imagen</button></div>
     <label>Tu mascota</label><div class="pick mobs">${btn('pet', '', 'No')}${Object.keys(MOBS).map(m => btn('pet', m, face(m), MOB_NAMES[m])).join('')}</div>
     <button class="btn full" style="margin-top:14px">Guardar perfil</button></form>`);
 }
 document.addEventListener('input', e => { if (e.target.id === 'pBio') pdraft.bio = e.target.value; });
+function drawCover() {
+  $('#pCoverHad').hidden = !pdraft.coverImg;
+  $('#pCoverHad img').src = pdraft.coverImg;
+}
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'pCover' || !e.target.files[0]) return;
+  try { pdraft.coverImg = await shrink(e.target.files[0]); drawCover(); }
+  catch (x) { toast('No pude leer esa imagen.'); }
+});
 
 /* ---------- páginas ---------- */
 const PAGES = {
@@ -1293,7 +1317,7 @@ const VIEWS = {
     const list = D.mods.filter(f[modFilter]);
     return sign('goldchest', 'Descarga mods de Pixel Dungeon', 'Abre un cofre y llévate tu mod.', isAdmin() ? '<button class="btn" data-a="new" data-kind="mods">+ Agregar mod</button>' : '') +
     `<div class="chips">${[['todos', 'Todos'], ['android', 'Android'], ['pc', 'PC'], ['es', 'En español']].map(([k, n]) => `<button class="chip ${modFilter === k ? 'on' : ''}" data-a="modFilter" data-k="${k}">${n}</button>`).join('')}</div>` +
-    (list.length ? `<div class="grid">${list.map(m => `<div class="card mod"><div class="pic"><img class="cover" src="${A[m.cover] || A.sewers}" alt="">${img('goldchest', 'chest')}</div><div class="in"><h3>${esc(m.name)}</h3>
+    (list.length ? `<div class="grid">${list.map(m => `<div class="card mod"><div class="pic"><img class="cover" src="${coverSrc(m)}" alt="">${img('goldchest', 'chest')}</div><div class="in"><h3>${esc(m.name)}</h3>
       <div class="chips"><span class="tag">v${esc(m.version)}</span>${m.platforms !== 'pc' ? '<span class="tag">Android</span>' : ''}${m.platforms !== 'android' ? '<span class="tag">PC</span>' : ''}<span class="tag ok">${esc(m.lang)}</span>${Date.now() - m.ts < 3 * 864e5 ? '<span class="tag hot">¡NUEVO!</span>' : ''}</div>
       <button class="btn full" data-a="mod" data-id="${m.id}">Ver ficha</button></div></div>`).join('')}</div>` : empty('chest', 'No hay mods en esta categoría.'));
   },
@@ -1432,7 +1456,7 @@ function render() {
   $('#left').innerHTML = `<nav class="card side scened">${isAdmin() ? navLink('admin') : ''}${groups.map(([n, l]) => `<details open><summary>${n}</summary>${l.map(navLink).join('')}</details>`).join('')}</nav>`;
   const [top, ...others] = D.channels;
   $('#right').innerHTML = `<div class="card rail scened"><div class="rail-title"><h3>▶ Último video</h3><a class="link" href="#canales">Ver todo</a></div>${top ? channelBlock(top) : '<p class="muted">Sin canales.</p>'}
-    ${others.slice(0, 2).map(c => `<a class="mini" ${url(c.video || c.link) ? `href="${esc(url(c.video || c.link))}" target="_blank" rel="noopener"` : 'href="#canales"'}>${avatar(c.av)}<b>${esc(c.name)}</b><em>▶</em></a>`).join('')}</div>${waButton()}`;
+    ${others.slice(0, 2).map(c => `<a class="mini" ${url(c.video || c.link) ? `href="${esc(url(c.video || c.link))}" target="_blank" rel="noopener"` : 'href="#canales"'}>${channelPic(c)}<b>${esc(c.name)}</b><em>▶</em></a>`).join('')}</div>${waButton()}`;
   $('#view').innerHTML = VIEWS[r]();
   $('#tabs').innerHTML = ['inicio', 'mods', 'guias', 'juegos'].map(k => `<a class="${r === k ? 'on' : ''}" href="#${k}">${img(PAGES[k][1])}${k === 'mods' ? 'Mods' : PAGES[k][0]}</a>`).join('') +
     `<button data-a="more" class="${['inicio', 'mods', 'guias', 'juegos'].includes(r) ? '' : 'on'}">${img('chest')}Más</button>`;
@@ -1461,7 +1485,7 @@ function modModal(id) {
   openModal(() => {
     const m = D.mods.find(x => x.id === id); if (!m) return null;
     const dl = (k, n) => url(m[k]) ? `<a class="btn full" style="margin-top:8px" href="${esc(url(m[k]))}" target="_blank" rel="noopener" data-a="download" data-id="${m.id}">${img('chest')}Descargar ${n}</a>` : `<button class="btn alt full" style="margin-top:8px" data-a="soon">${n}: enlace pronto</button>`;
-    return `<h2>${esc(m.name)}</h2><img class="cover" style="border-radius:10px;margin-top:10px" src="${A[m.cover] || A.sewers}" alt="">
+    return `<h2>${esc(m.name)}</h2><img class="cover" style="border-radius:10px;margin-top:10px" src="${coverSrc(m)}" alt="">
     <div class="facts"><div><span class="muted">Versión</span><b>${esc(m.version)}</b></div><div><span class="muted">Para</span><b>${{ android: 'Android', pc: 'PC', ambos: 'Android y PC' }[m.platforms]}</b></div><div><span class="muted">Idioma</span><b>${esc(m.lang)}</b></div><div><span class="muted">Descargas</span><b>${m.downloads}</b></div></div>
     <p class="text">${esc(m.desc)}</p><p class="muted" style="margin-top:6px">Autor: ${esc(m.author)}</p>
     <h3 style="margin-top:12px">Qué cambió</h3><p class="text">${esc(m.changes)}</p>
@@ -1517,15 +1541,15 @@ function moreModal() {
 /* ---------- formularios de contenido ---------- */
 const coverOpts = Object.entries(COVERS);
 const FORMS = {
-  posts: { title: 'Anuncio', admin: true, fields: [['title', 'Título'], ['text', 'Mensaje', 'area'], ['cover', 'Imagen', 'select', coverOpts], ['video', 'Video de YouTube (opcional)', 'url'], ['pinned', 'Fijar arriba', 'select', [['', 'No'], ['1', 'Sí']]]] },
-  mods: { title: 'Mod', admin: true, fields: [['name', 'Nombre'], ['version', 'Versión'], ['platforms', 'Para', 'select', [['android', 'Android'], ['pc', 'PC'], ['ambos', 'Android y PC']]], ['lang', 'Idioma'], ['author', 'Autor'], ['cover', 'Imagen', 'select', coverOpts], ['desc', 'Descripción', 'area'], ['changes', 'Qué cambió', 'area'], ['apk', 'Enlace de Drive: APK (Android)', 'url'], ['jar', 'Enlace de Drive: JAR (PC)', 'url']] },
+  posts: { title: 'Anuncio', admin: true, fields: [['title', 'Título'], ['text', 'Mensaje', 'area'], ['cover', 'Imagen del juego', 'select', coverOpts], ['img', 'O sube tu propia imagen', 'photo'], ['video', 'Video de YouTube (opcional)', 'url'], ['pinned', 'Fijar arriba', 'select', [['', 'No'], ['1', 'Sí']]]] },
+  mods: { title: 'Mod', admin: true, fields: [['name', 'Nombre'], ['version', 'Versión'], ['platforms', 'Para', 'select', [['android', 'Android'], ['pc', 'PC'], ['ambos', 'Android y PC']]], ['lang', 'Idioma'], ['author', 'Autor'], ['cover', 'Imagen del juego', 'select', coverOpts], ['img', 'O sube tu propia imagen', 'photo'], ['desc', 'Descripción', 'area'], ['changes', 'Qué cambió', 'area'], ['apk', 'Enlace de Drive: APK (Android)', 'url'], ['jar', 'Enlace de Drive: JAR (PC)', 'url']] },
   polls: { title: 'Encuesta', admin: true, fields: [['q', 'Pregunta'], ['options', 'Opciones (una por línea)', 'area']] },
-  channels: { title: 'Canal', admin: true, fields: [['name', 'Nombre del canal'], ['desc', 'Descripción corta'], ['link', 'Enlace del canal', 'url'], ['video', 'Enlace del último video', 'url']] },
+  channels: { title: 'Canal', admin: true, fields: [['name', 'Nombre del canal'], ['img', 'Foto del canal (por ejemplo, la de su YouTube)', 'photo'], ['desc', 'Descripción corta'], ['link', 'Enlace del canal', 'url'], ['video', 'Enlace del último video', 'url']] },
   requests: { title: 'Pedido', fields: [['title', '¿Qué mod o traducción quieres?'], ['text', 'Cuéntanos más', 'area']] },
   guides: { title: 'Guía', fields: [['title', 'Título'], ['cat', 'Tema', 'select', GUIDE_CATS.map(c => [c, c])], ['text', 'Tu guía', 'area']] },
   photos: { title: 'Captura', fields: [['file', 'Imagen de tu partida', 'file'], ['text', 'Descripción corta']] }
 };
-const OPTIONAL = ['video', 'apk', 'jar', 'link', 'pinned'];
+const OPTIONAL = ['img', 'video', 'apk', 'jar', 'link', 'pinned'];
 function contentModal(kind, id) {
   const F = FORMS[kind];
   if (!needUser()) return;
@@ -1539,14 +1563,15 @@ function contentModal(kind, id) {
     return `<label for="f_${k}">${n}</label>` + (t === 'area' ? `<textarea ${a} ${req} maxlength="5000">${esc(v)}</textarea>`
       : t === 'select' ? `<select ${a}>${o.map(([val, txt]) => `<option value="${val}" ${val === v ? 'selected' : ''}>${txt}</option>`).join('')}</select>`
       : t === 'file' ? `<input ${a} type="file" accept="image/*" required>`
+      : t === 'photo' ? `<input ${a} type="file" accept="image/*">${v ? `<div class="had"><img src="${esc(v)}" alt=""><label><input type="checkbox" name="drop_${k}"> Quitar esta imagen</label></div>` : ''}`
       : `<input ${a} type="${t === 'url' ? 'url' : 'text'}" value="${esc(v)}" ${req} maxlength="${t === 'url' ? 500 : 90}">`);
   }).join('')}<p class="error" id="err"></p><button class="btn full">${id ? 'Guardar cambios' : 'Publicar'}</button></form>`);
 }
-function shrink(file) {
+function shrink(file, max = 900) {
   return new Promise((ok, no) => {
     const u = URL.createObjectURL(file), i = new Image();
     i.onload = () => {
-      const k = Math.min(1, 900 / Math.max(i.width, i.height)), c = document.createElement('canvas');
+      const k = Math.min(1, max / Math.max(i.width, i.height)), c = document.createElement('canvas');
       c.width = Math.round(i.width * k); c.height = Math.round(i.height * k);
       c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
       URL.revokeObjectURL(u); ok(c.toDataURL('image/jpeg', .75));
@@ -1561,6 +1586,7 @@ function celebrate(before) {
 }
 const ACT = {
   editProfile: profileModal,
+  noCover: () => { pdraft.coverImg = ''; $('#pCover').value = ''; drawCover(); },
   profileTab: d => { profileTab = d.k; render(); },
   pdraft: (d, el) => {
     pdraft[d.f2] = d.f2 === 'av' ? +d.k : d.k;
@@ -1790,10 +1816,18 @@ const SUBMIT = {
     const kind = form.dataset.kind, id = form.dataset.id, F = FORMS[kind];
     if (!needUser() || (F.admin && !isAdmin())) return;
     for (const [k, , t] of F.fields) {
-      if (t === 'file') continue;
+      if (t === 'file' || t === 'photo') continue;
       v[k] = String(v[k] ?? '').trim();
       if (!v[k] && !OPTIONAL.includes(k)) return $('#err').textContent = 'Completa todos los campos.';
       if (t === 'url' && v[k] && !url(v[k])) return $('#err').textContent = 'El enlace debe empezar con https://';
+    }
+    for (const [k, , t] of F.fields) {
+      if (t !== 'photo') continue;
+      if (v[k]?.size) {
+        try { v[k] = await shrink(v[k], kind === 'channels' ? 320 : 900); } catch (e) { return $('#err').textContent = 'No pude leer esa imagen.'; }
+      } else if (v['drop_' + k]) v[k] = '';
+      else delete v[k]; // se queda la que ya tenía
+      delete v['drop_' + k];
     }
     if (kind === 'polls') {
       v.options = v.options.split('\n').map(s => s.trim()).filter(Boolean);
