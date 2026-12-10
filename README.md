@@ -4,7 +4,7 @@ Página de fans de la comunidad: anuncios, historias, mods, guías, perfiles y j
 
 **Ver la página:** https://jaredmanzana.github.io/Comunidad_Pixel_Dungeon/
 
-Versión de prueba: los datos se guardan solo en el navegador de cada persona (falta conectar la base de datos).
+Cuentas, publicaciones y comentarios se guardan en Supabase. La base de datos se crea con `supabase.sql`.
 
 ## Créditos
 

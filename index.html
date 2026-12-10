@@ -687,6 +687,7 @@ function load() {
   D.stories = D.stories.filter(alive);
 }
 function save() {
+  if (online()) { sync(); return true; }
   try { localStorage.setItem(KEY, JSON.stringify(D)); return true; }
   catch (e) { toast('No hay espacio en el navegador para guardar más.'); return false; }
 }
@@ -694,6 +695,215 @@ const pref = {
   get: (k, d) => { try { return localStorage.getItem('cpd-' + k) ?? d; } catch (e) { return d; } },
   set: (k, v) => { try { localStorage.setItem('cpd-' + k, v); } catch (e) {} }
 };
+
+/* ---------- SUPABASE ---------- */
+// Con la dirección vacía, todo se guarda solo en el navegador.
+const SUPA = { url: 'https://bwfsupabdcliwpacyrnb.supabase.co', key: 'sb_publishable_2fLZ-cZns4CjCzPR8eOaXA_HHUSR4-D' };
+const online = () => !!SUPA.url;
+let session = null;
+try { session = JSON.parse(localStorage.getItem('cpd-supa')); } catch (e) {}
+function keepSession(s) {
+  session = s ? { access: s.access_token, refresh: s.refresh_token, until: Date.now() + s.expires_in * 1000, user: s.user.id } : null;
+  pref.set('supa', JSON.stringify(session));
+}
+let renewing = null;
+function renew() {
+  return renewing || (renewing = api('/auth/v1/token?grant_type=refresh_token', { body: { refresh_token: session.refresh } })
+    .then(keepSession, e => { if (e.status >= 400 && e.status < 500) keepSession(null); else throw e; })
+    .finally(() => { renewing = null; }));
+}
+async function api(path, o = {}) {
+  const isAuth = path.startsWith('/auth/');
+  if (!isAuth && session && session.until - Date.now() < 60000) await renew();
+  const headers = { apikey: SUPA.key, ...o.headers };
+  if (!isAuth && session) headers.Authorization = 'Bearer ' + session.access;
+  let body = o.body;
+  if (body && !(body instanceof Blob)) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
+  const r = await fetch(SUPA.url + path, { method: o.method || (body ? 'POST' : 'GET'), headers, body });
+  const t = await r.text();
+  let j = null; try { j = t ? JSON.parse(t) : null; } catch (e) {}
+  if (!r.ok) {
+    const e = new Error(j?.msg || j?.message || j?.error_description || 'Error ' + r.status);
+    e.status = r.status; throw e;
+  }
+  return j;
+}
+
+/* Lo que llega de la base lo escribió otra gente: cada dato se revisa antes de usarlo. */
+const safeId = v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v) && v !== '__proto__';
+const str = v => typeof v === 'string' ? v : '';
+const bool = v => v === true;
+const ref = v => safeId(v) ? v : '';
+const num = v => Number(v) || 0;
+const face = v => [0, 1, 2, 3, 4, 5].includes(Number(v)) ? Number(v) : 0;
+const pic = v => str(v).startsWith(SUPA.url + '/storage/v1/object/public/imagenes/') && /^[\w\-./:]+$/.test(v) ? v : '';
+const biome = v => Object.hasOwn(BIOMES, str(v)) ? v : '';
+const critterName = v => Object.hasOwn(MOBS, str(v)) ? v : '';
+const coverName = v => Object.hasOwn(COVERS, str(v)) ? v : 'sewers';
+const SHAPE = {
+  posts: { title: str, text: str, cover: coverName, video: str, pinned: bool },
+  opinions: { text: str, img: pic, bg: v => biome(v), mob: v => critterName(v), walk: bool, edited: bool, pinned: bool },
+  stories: { text: str, img: pic, bg: v => biome(v), mob: v => critterName(v), walk: bool },
+  mods: { name: str, version: str, platforms: v => ['android', 'pc', 'ambos'].includes(v) ? v : 'ambos', lang: str, author: str, cover: coverName, desc: str, changes: str, apk: str, jar: str, downloads: num },
+  requests: { title: str, text: str, status: str },
+  polls: { q: str, options: v => Array.isArray(v) ? v.map(String) : [], open: bool },
+  photos: { text: str, src: pic, ok: bool },
+  guides: { title: str, cat: str, text: str },
+  channels: { name: str, desc: str, link: str, video: str, av: face },
+  comments: { target: ref, parent: ref, text: str }
+};
+const LISTS = Object.keys(SHAPE);
+const cleanProfile = p => ({
+  av: face(p?.av), bio: str(p?.bio).slice(0, 200), hero: str(p?.hero).slice(0, 20),
+  cover: biome(p?.cover), pet: critterName(p?.pet),
+  got: Array.isArray(p?.got) ? p.got.filter(safeId) : [],
+  saved: Array.isArray(p?.saved) ? p.saved.filter(safeId) : []
+});
+
+async function readAll(table, order) {
+  let out = [], page;
+  do {
+    page = await api(`/rest/v1/${table}?select=*&order=${order}&limit=1000&offset=${out.length}`);
+    out = out.concat(page);
+  } while (page.length === 1000);
+  return out;
+}
+async function pull() {
+  const [people, things, marks] = await Promise.all([readAll('perfiles', 'creado,id'), readAll('cosas', 'creado,id'), readAll('marcas', 'destino,clase,usuario')]);
+  const d = { users: [], reactions: {}, config: { ...seed().config } };
+  LISTS.forEach(k => { d[k] = []; });
+  d.users = people.map(p => ({ id: p.id, name: p.nombre, role: p.rol, blocked: p.bloqueado, ts: Date.parse(p.creado), ...cleanProfile(p.datos) }));
+  // dueño de lo que viene de fábrica
+  d.users.push({ id: 'admin', name: 'Admin', role: 'admin', av: 1, blocked: false, ts: Date.parse(things[0]?.creado) || Date.now(), virtual: true });
+  const byId = new Map();
+  for (const r of things) {
+    if (r.tipo === 'config') {
+      d.config = { whatsapp: str(r.datos?.whatsapp), games: str(r.datos?.games) || d.config.games };
+      continue;
+    }
+    if (!safeId(r.id) || !Object.hasOwn(SHAPE, r.tipo)) continue;
+    const x = { id: r.id, uid: r.dueno || 'admin', ts: Date.parse(r.creado) };
+    for (const [k, check] of Object.entries(SHAPE[r.tipo])) x[k] = check(r.datos?.[k]);
+    if (r.tipo === 'stories' && !alive(x)) continue;
+    if (r.tipo === 'requests' || r.tipo === 'polls') x.votes = {};
+    if (r.tipo === 'comments') x.likes = {};
+    if (['comments', 'posts', 'opinions'].includes(r.tipo)) x.reports = [];
+    d[r.tipo].push(x);
+    byId.set(x.id, { x, tipo: r.tipo });
+  }
+  for (const m of marks) {
+    if (!safeId(m.destino)) continue;
+    const t = byId.get(m.destino);
+    if (m.clase === 'react') (d.reactions[m.destino] || (d.reactions[m.destino] = {}))[m.usuario] = m.valor;
+    else if (m.clase === 'vote' && t?.x.votes) t.x.votes[m.usuario] = t.tipo === 'polls' ? num(m.valor) : 1;
+    else if (m.clase === 'like' && t?.x.likes) t.x.likes[m.usuario] = 1;
+    else if (m.clase === 'report' && t?.x.reports) t.x.reports.push(m.usuario);
+  }
+  return d;
+}
+
+/* Guardar: se compara lo que hay ahora con lo último guardado y se manda solo la diferencia. */
+function flatten(d) {
+  const things = new Map(), marks = new Map(), people = new Map();
+  for (const tipo of LISTS) for (const item of d[tipo]) {
+    const { id, uid, ts, votes, likes, reports, ...datos } = item;
+    things.set(id, { tipo, uid, datos: JSON.stringify(datos) });
+    for (const [u, v] of Object.entries(votes || {})) marks.set(`${id}|vote|${u}`, String(v));
+    for (const u of Object.keys(likes || {})) marks.set(`${id}|like|${u}`, '1');
+    for (const u of reports || []) marks.set(`${id}|report|${u}`, '1');
+  }
+  for (const [t, r] of Object.entries(d.reactions)) for (const [u, v] of Object.entries(r)) marks.set(`${t}|react|${u}`, v);
+  things.set('config', { tipo: 'config', datos: JSON.stringify(d.config) });
+  for (const u of d.users) {
+    if (u.virtual) continue;
+    const { av, got, saved, bio, cover, pet, hero } = u;
+    people.set(u.id, JSON.stringify({ rol: u.role, bloqueado: u.blocked, datos: { av, got, saved, bio, cover, pet, hero } }));
+  }
+  return { things, marks, people };
+}
+const write = (path, method, body, prefer = 'return=minimal') => api('/rest/v1/' + path, { method, body, headers: { Prefer: prefer } });
+async function send(was, now) {
+  for (const [id, x] of now.things) {
+    const old = was.things.get(id);
+    if (!old) { await write('cosas', 'POST', { id, tipo: x.tipo, dueno: x.uid, datos: JSON.parse(x.datos) }); continue; }
+    if (old.datos === x.datos) continue;
+    const a = JSON.parse(old.datos), b = JSON.parse(x.datos);
+    if (x.tipo === 'mods' && JSON.stringify({ ...a, downloads: 0 }) === JSON.stringify({ ...b, downloads: 0 }))
+      await api('/rest/v1/rpc/sumar_descarga', { body: { mod_id: id } });
+    else await write('cosas?id=eq.' + id, 'PATCH', { datos: b });
+  }
+  for (const [k, valor] of now.marks) {
+    if (was.marks.get(k) === valor) continue;
+    const [destino, clase, usuario] = k.split('|');
+    await write('marcas?on_conflict=destino,clase,usuario', 'POST', { destino, clase, usuario, valor }, 'resolution=merge-duplicates,return=minimal');
+  }
+  for (const k of was.marks.keys()) {
+    if (now.marks.has(k)) continue;
+    const [destino, clase, usuario] = k.split('|');
+    await write(`marcas?destino=eq.${destino}&clase=eq.${clase}&usuario=eq.${usuario}`, 'DELETE');
+  }
+  for (const id of was.things.keys()) if (!now.things.has(id)) await write('cosas?id=eq.' + id, 'DELETE');
+  for (const [id, json] of now.people) if (was.people.has(id) && was.people.get(id) !== json) await write('perfiles?id=eq.' + id, 'PATCH', JSON.parse(json));
+}
+// las fotos van al almacén de imágenes; en la base queda solo el enlace
+async function uploadImages() {
+  const pending = [...D.opinions.map(x => [x, 'img']), ...D.stories.map(x => [x, 'img']), ...D.photos.map(x => [x, 'src'])]
+    .filter(([x, k]) => x[k]?.startsWith('data:'));
+  for (const [x, k] of pending) {
+    const blob = await (await fetch(x[k])).blob();
+    const path = `imagenes/${session.user}/${uid()}.jpg`;
+    await api('/storage/v1/object/' + path, { method: 'POST', body: blob, headers: { 'Content-Type': 'image/jpeg' } });
+    x[k] = SUPA.url + '/storage/v1/object/public/' + path;
+  }
+}
+let synced = null, queue = Promise.resolve(), waiting = 0, pulled = 0;
+function sync() {
+  waiting++;
+  queue = queue.then(async () => {
+    await uploadImages();
+    const was = synced, now = flatten(D);
+    synced = now;
+    await send(was, now);
+  }).catch(async e => {
+    console.error(e);
+    toast('No se pudo guardar. Revisa tu internet e intenta otra vez.');
+    await refreshData(true).catch(() => {});
+  }).finally(() => { waiting--; });
+}
+async function refreshData(force) {
+  const busy = () => waiting || modalDraw || viewing || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
+  if (!online() || (!force && (busy() || Date.now() - pulled < 20000))) return;
+  pulled = Date.now();
+  const d = await pull();
+  if (!force && busy()) return;
+  D = d; synced = flatten(D);
+  ME = D.users.find(u => u.id === session?.user) || null;
+  render();
+}
+async function supaBoot() {
+  try {
+    if (session && session.until - Date.now() < 60000) await renew();
+    await refreshData(true);
+  } catch (e) {
+    console.error(e);
+    D = seed(); D.users[0].virtual = true; synced = flatten(D); ME = null;
+    render();
+    toast('No pude conectar con la comunidad. Recarga en un momento.');
+  }
+}
+const authEmail = async name => 'u' + (await hash(name.trim().toLowerCase())).slice(0, 32) + '@usuarios.jaredmanzana.github.io';
+async function supaRegister(name, pass, av) {
+  const s = await api('/auth/v1/signup', { body: { email: await authEmail(name), password: pass, data: { nombre: name, av: String(av) } } });
+  if (!s.access_token) throw new Error('confirm');
+  keepSession(s);
+  await refreshData(true);
+}
+async function supaLogin(name, pass) {
+  keepSession(await api('/auth/v1/token?grant_type=password', { body: { email: await authEmail(name), password: pass } }));
+  await refreshData(true);
+}
+window.addEventListener('hashchange', () => refreshData().catch(() => {}));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshData().catch(() => {}); });
 
 /* ---------- CUENTAS ---------- */
 let ME = null;
@@ -1138,7 +1348,7 @@ const VIEWS = {
     <div class="card admin-list"><h3>Capturas por revisar (${pending.length})</h3>${pending.map(p => `<div><button class="link" data-a="photo" data-id="${p.id}">${esc(p.text)} — ${esc(user(p.uid).name)}</button><span class="row"><button class="btn sm" data-a="approve" data-id="${p.id}">Aprobar</button><button class="btn alt sm" data-a="del" data-kind="photos" data-id="${p.id}">Borrar</button></span></div>`).join('')}</div>
     <div class="card admin-list"><h3>Publicaciones reportadas (${allPosts().filter(p => p.reports?.length).length})</h3>${allPosts().filter(p => p.reports?.length).map(p => `<div><span style="min-width:0;overflow-wrap:anywhere"><b>${esc(user(p.uid).name)}:</b> ${esc(p.title || p.text || '(imagen)')}</span><span class="row"><button class="btn alt sm" data-a="keepPost" data-id="${p.id}">Está bien</button><button class="btn sm" data-a="del" data-kind="${D.opinions.includes(p) ? 'opinions' : 'posts'}" data-id="${p.id}">Borrar</button></span></div>`).join('')}</div>
     <div class="card admin-list"><h3>Comentarios reportados (${reported.length})</h3>${reported.map(c => `<div><span style="min-width:0;overflow-wrap:anywhere"><b>${esc(user(c.uid).name)}:</b> ${esc(c.text)}</span><span class="row"><button class="btn alt sm" data-a="keep" data-id="${c.id}">Está bien</button><button class="btn sm" data-a="delComment" data-id="${c.id}">Borrar</button></span></div>`).join('')}</div>
-    <div class="card admin-list"><h3>Usuarios (${D.users.length})</h3>${D.users.map(u => `<div><span class="row">${avatar(u.av)}<b>${esc(u.name)}</b>${u.role === 'admin' ? '<span class="tag">ADMIN</span>' : ''}${u.blocked ? '<span class="tag">Bloqueado</span>' : ''}</span>${u.id !== ME.id ? `<span class="row"><button class="btn alt sm" data-a="role" data-id="${u.id}">${u.role === 'admin' ? 'Quitar admin' : 'Hacer admin'}</button><button class="btn alt sm" data-a="block" data-id="${u.id}">${u.blocked ? 'Desbloquear' : 'Bloquear'}</button></span>` : ''}</div>`).join('')}</div>`;
+    <div class="card admin-list"><h3>Usuarios (${D.users.filter(u => !u.virtual).length})</h3>${D.users.filter(u => !u.virtual).map(u => `<div><span class="row">${avatar(u.av)}<b>${esc(u.name)}</b>${u.role === 'admin' ? '<span class="tag">ADMIN</span>' : ''}${u.blocked ? '<span class="tag">Bloqueado</span>' : ''}</span>${u.id !== ME.id ? `<span class="row"><button class="btn alt sm" data-a="role" data-id="${u.id}">${u.role === 'admin' ? 'Quitar admin' : 'Hacer admin'}</button><button class="btn alt sm" data-a="block" data-id="${u.id}">${u.blocked ? 'Desbloquear' : 'Bloquear'}</button></span>` : ''}</div>`).join('')}</div>`;
   }
 };
 
@@ -1280,7 +1490,7 @@ function authModal(mode, why = '') {
   <label for="pw">Contraseña</label><div class="pass"><input id="pw" name="pass" type="password" required minlength="6" autocomplete="${reg ? 'new-password' : 'current-password'}"><button type="button" data-a="eye" aria-label="Ver u ocultar contraseña">${EYE}</button></div>
   ${reg ? `<label>Elige tu héroe</label>${avPicker()}` : ''}<p class="error" id="err"></p><button class="btn full">${reg ? 'Crear mi cuenta' : 'Entrar'}</button></form>
   <p style="text-align:center;margin-top:10px"><button class="link" data-a="${reg ? 'toLogin' : 'login'}">${reg ? 'Ya tengo cuenta' : 'No tengo cuenta'}</button><button class="link" data-a="close">Seguir como invitado</button></p>
-  <div style="border-top:2px dashed var(--line);margin-top:10px;padding-top:10px;text-align:center"><p class="muted">Versión de prueba, sin base de datos todavía.</p><button class="btn alt sm" data-a="demoAdmin">Probar como administrador</button></div>`);
+  ${online() ? '' : '<div style="border-top:2px dashed var(--line);margin-top:10px;padding-top:10px;text-align:center"><p class="muted">Versión de prueba, sin base de datos todavía.</p><button class="btn alt sm" data-a="demoAdmin">Probar como administrador</button></div>'}`);
 }
 function accountModal() {
   openModal(() => `${ME ? `<div class="who">${avatar(ME.av)}<div><h2>${esc(ME.name)}</h2><span class="muted">${isAdmin() ? 'Administrador' : 'Usuario'} · ${myBadges()} insignias</span></div></div>
@@ -1418,8 +1628,8 @@ const ACT = {
   sound: () => { pref.set('sonido', pref.get('sonido', '1') === '1' ? '0' : '1'); refresh(); },
   music: () => { toggleMusic(); setTimeout(refresh, 60); },
   theme: () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark', true),
-  logout: () => { setSession(null); closeModal(); if (route() === 'admin') location.hash = 'inicio'; render(); toast('Sesión cerrada. Sigues como invitado.'); },
-  demoAdmin: () => { setSession(D.users.find(u => u.id === 'admin')); closeModal(); render(); play('levelup'); toast('Entraste como administrador.', 'ankh'); },
+  logout: () => { if (online()) { keepSession(null); refreshData(true).catch(() => {}); } setSession(null); closeModal(); if (route() === 'admin') location.hash = 'inicio'; render(); toast('Sesión cerrada. Sigues como invitado.'); },
+  demoAdmin: () => { if (online()) return; setSession(D.users.find(u => u.id === 'admin')); closeModal(); render(); play('levelup'); toast('Entraste como administrador.', 'ankh'); },
   thread: d => { openThreads.has(d.id) ? openThreads.delete(d.id) : openThreads.add(d.id); refresh(); },
   modFilter: d => { modFilter = d.k; render(); },
   guideFilter: d => { guideFilter = d.k; render(); },
@@ -1517,10 +1727,27 @@ const SUBMIT = {
     const name = v.name.trim();
     if (name.length < 3) return $('#err').textContent = 'El nombre necesita al menos 3 letras.';
     if (D.users.some(u => u.name.toLowerCase() === name.toLowerCase())) return $('#err').textContent = 'Ese nombre ya está ocupado.';
+    if (online()) {
+      $('#err').textContent = 'Creando tu cuenta…';
+      try { await supaRegister(name, v.pass, pickedAv); }
+      catch (e) {
+        return $('#err').textContent = /already|registered|database error/i.test(e.message) ? 'Ese nombre ya está ocupado.'
+          : e.message === 'confirm' ? 'Falta desactivar «Confirm email» en Supabase.' : 'No se pudo crear la cuenta. Intenta otra vez.';
+      }
+      closeModal(); play('levelup'); toast(`¡Bienvenido a la mazmorra, ${name}!`, 'crown');
+      return;
+    }
     const u = { id: uid(), name, pass: await hash(v.pass), role: 'user', av: pickedAv, blocked: false, ts: Date.now() };
     D.users.push(u); save(); setSession(u); closeModal(); render(); play('levelup'); toast(`¡Bienvenido a la mazmorra, ${name}!`, 'crown');
   },
   async login(form, v) {
+    if (online()) {
+      $('#err').textContent = 'Entrando…';
+      try { await supaLogin(v.name, v.pass); }
+      catch (e) { return $('#err').textContent = e.status === 400 ? 'Nombre o contraseña incorrectos.' : 'No se pudo entrar. Intenta otra vez.'; }
+      closeModal(); play('door_open'); toast(`Hola de nuevo, ${ME?.name || v.name}.`);
+      return;
+    }
     const h = await hash(v.pass), u = D.users.find(x => x.name.toLowerCase() === v.name.trim().toLowerCase() && x.pass === h);
     if (!u) return $('#err').textContent = 'Nombre o contraseña incorrectos.';
     setSession(u); closeModal(); render(); play('door_open'); toast(`Hola de nuevo, ${u.name}.`);
@@ -1613,7 +1840,7 @@ document.addEventListener('pointerdown', e => { if (e.target.closest('.reel-body
 ['pointerup', 'pointercancel'].forEach(n => document.addEventListener(n, () => $('#viewer').classList.remove('paused')));
 window.addEventListener('hashchange', () => { profileTab = 'posts'; closeStory(); closeModal(); render(); window.scrollTo({ top: 0, behavior: 'instant' }); showLinked(); });
 
-function start() {
+async function start() {
   fit();
   const css = document.createElement('style');
   css.textContent = `@font-face{font-family:PD;src:url(${A.font})}`;
@@ -1621,9 +1848,12 @@ function start() {
   $('#logo').src = A.goldchest; $('#loadLogo').src = A.goldchest;
   ['winD', 'winL', 'silver', 'red', 'grey', 'scrollF', 'gemF'].forEach(k => document.documentElement.style.setProperty('--' + k, `url(${A[k]})`));
   setTheme(pref.get('tema', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-  load();
-  ME = D.users.find(u => u.id === pref.get('sesion', '')) || null;
-  render();
+  if (online()) await supaBoot();
+  else {
+    load();
+    ME = D.users.find(u => u.id === pref.get('sesion', '')) || null;
+    render();
+  }
   setTimeout(() => { $('#loading').remove(); showLinked(); }, 500);
 }
 start();
