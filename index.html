@@ -479,6 +479,21 @@ aside{max-height:calc(100vh / var(--z,1) - 96px)}
 .had img{width:96px;height:60px;object-fit:cover;border:2px solid var(--gold)}
 .had label{display:flex;align-items:center;gap:6px;margin:0}
 .had input{width:auto}
+
+/* historias con imagen: la imagen ocupa todo lo posible */
+.reel.has-img{width:min(560px,100%);height:100%}
+.has-img .reel-body{padding:4px 36px;gap:6px}
+.has-img .reel-body img{flex:1 1 0;width:100%;max-height:none;border:0;cursor:zoom-in}
+.has-img .reel-body .say{font-size:19px;padding:6px 12px}
+.has-img .reel-floor{height:0;z-index:3;pointer-events:none}
+.has-img .reel-floor .mob{bottom:2px}
+.zoom-hint{flex:none;color:#ffe2a8;background:#33200f;border:2px solid #c9a15f;padding:3px 12px;font-size:15px}
+#viewer.zoomed .bars .now i{animation-play-state:paused}
+#zoom{position:absolute;inset:0;z-index:5;overflow:auto;display:flex;background:#000f;cursor:zoom-out}
+#zoom img{width:min(100%,640px);height:auto;margin:auto}
+#zoom .close{position:fixed;top:10px;right:10px;margin:0;float:none}
+@media(max-width:760px){.reel.has-img{width:100%}}
+.has-img .reel-body .say,.has-img .zoom-hint{position:relative;z-index:4}
 </style>
 </head>
 <body>
@@ -1197,13 +1212,13 @@ function drawStory() {
     : mob(h.mob, 4, '0%', '0%', 1, 0).replace('class="mob"', 'class="mob still"');
   const v = $('#viewer');
   v.className = 'open';
-  v.innerHTML = `<div class="reel" style="${BIOMES[h.bg] ? `--of:url(${A['map_' + h.bg]})` : ''}">
+  v.innerHTML = `<div class="reel ${h.img ? 'has-img' : ''}" style="${BIOMES[h.bg] ? `--of:url(${A['map_' + h.bg]})` : ''}">
     <div class="bars">${same.map((x, i) => `<span class="${i < pos ? 'done' : i === pos ? 'now' : ''}"><i></i></span>`).join('')}</div>
     <div class="reel-top">${who(h.uid, h.ts)}${isAdmin() || (ME && u.id === ME.id) ? `<button class="btn alt sm" data-a="delStory" data-id="${h.id}" aria-label="Borrar historia">🗑️</button>` : ''}<button class="close" data-a="closeStory" aria-label="Cerrar">×</button></div>
     <div class="reel-body">
       <button class="side-tap left" data-a="prevStory" aria-label="Anterior">‹</button>
       <button class="side-tap right" data-a="nextStory" aria-label="Siguiente">›</button>
-      ${h.img ? `<img src="${esc(h.img)}" alt="">` : ''}${h.text ? `<p class="say">${esc(h.text)}</p>` : ''}
+      ${h.img ? `<img src="${esc(h.img)}" alt="Imagen de la historia" data-a="zoom" title="Toca para ver en grande"><button class="zoom-hint" data-a="zoom">🔍 Ver en grande</button>` : ''}${h.text ? `<p class="say">${esc(h.text)}</p>` : ''}
     </div>
     <div class="reel-floor">${critter}</div>
     <div class="reel-foot">${reactBar(h.id).replaceAll('data-a="react"', 'data-a="storyReact"')}</div></div>`;
@@ -1630,6 +1645,13 @@ const ACT = {
   newStory: () => opinionModal(null, true),
   story: d => openStory(d.id),
   closeStory,
+  zoom: () => {
+    const picture = $('#viewer .reel-body img');
+    if (!picture) return;
+    $('#viewer').classList.add('zoomed');
+    $('#viewer').insertAdjacentHTML('beforeend', `<div id="zoom" data-a="unzoom"><img src="${esc(picture.src)}" alt=""><button class="close" aria-label="Cerrar imagen">×</button></div>`);
+  },
+  unzoom: () => { $('#viewer').classList.remove('zoomed'); $('#zoom')?.remove(); },
   prevStory: () => moveStory(-1),
   nextStory: () => moveStory(1),
   storyReact: d => {
