@@ -494,6 +494,15 @@ aside{max-height:calc(100vh / var(--z,1) - 96px)}
 #zoom .close{position:fixed;top:10px;right:10px;margin:0;float:none}
 @media(max-width:760px){.reel.has-img{width:100%}}
 .has-img .reel-body .say,.has-img .zoom-hint{position:relative;z-index:4}
+/* avisos */
+#bell{position:relative;text-decoration:none}
+#bellN{position:absolute;top:-9px;right:-9px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:#d8342a;color:#fff;font-size:13px;line-height:20px;text-align:center}
+#bellN[hidden]{display:none}
+.avisos{display:grid;gap:6px}
+.aviso{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:var(--card2);color:var(--ink);border:2px solid transparent;padding:8px 10px;font:inherit;cursor:pointer}
+.aviso.nuevo{border-color:var(--accent)}
+.aviso img{width:32px;height:32px;flex:none;object-fit:contain}
+.aviso>span{flex:1;min-width:0;display:grid;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -503,6 +512,7 @@ aside{max-height:calc(100vh / var(--z,1) - 96px)}
 <header>
   <a class="brand" href="#inicio"><img id="logo" class="px" alt=""><span>COMUNIDAD DE<b>PIXEL DUNGEON</b></span></a>
   <div class="spacer"></div>
+  <a class="iconbtn" id="bell" href="#avisos" aria-label="Avisos"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a2 2 0 0 0-2 2v.6C7 5.5 5.5 8 5.5 11v4L3 18v1h18v-1l-2.500-3v-4c0-3-1.500-5.500-4.500-6.400V4a2 2 0 0 0-2-2zM9.500 20a2.500 2.500 0 0 0 5 0z"/></svg><b id="bellN" hidden></b></a>
   <button class="iconbtn" id="themeBtn" data-a="theme" aria-label="Cambiar entre día y noche"></button>
   <button class="me" id="me" data-a="account" aria-label="Mi cuenta"></button>
 </header>
@@ -695,6 +705,7 @@ function seed() {
     opinions: [],
     stories: [{ id: 'h1', uid: 'admin', ts: now, text: '¡Ya puedes subir historias! Duran 24 horas.', img: '', bg: 'sewers', mob: 'rat', walk: true }],
     comments: [],
+    videos: [],
     reactions: {},
     config: { whatsapp: '' }
   };
@@ -704,6 +715,7 @@ function load() {
   try { D = JSON.parse(localStorage.getItem(KEY)); } catch (e) { D = null; }
   if (!D || !D.users) D = seed();
   D.opinions = D.opinions || [];
+  D.videos = D.videos || [];
   D.stories = D.stories || seed().stories;
   // las historias duran 24 horas
   D.stories.filter(h => !alive(h)).forEach(h => delete D.reactions[h.id]);
@@ -773,7 +785,8 @@ const SHAPE = {
   photos: { text: str, src: pic, ok: bool },
   guides: { title: str, cat: str, text: str },
   channels: { name: str, desc: str, link: str, video: str, av: face, img: pic },
-  comments: { target: ref, parent: ref, text: str }
+  comments: { target: ref, parent: ref, text: str },
+  videos: { title: str, link: str, channel: str }
 };
 const LISTS = Object.keys(SHAPE);
 const cleanProfile = p => ({
@@ -1299,7 +1312,7 @@ document.addEventListener('change', async e => {
 
 /* ---------- páginas ---------- */
 const PAGES = {
-  inicio: ['Inicio', 'torch'], mods: ['Descarga mods', 'goldchest'], pedidos: ['Pedidos', 'scroll'], guias: ['Guías', 'book'],
+  inicio: ['Inicio', 'torch'], avisos: ['Avisos', 'potion'], mods: ['Descarga mods', 'goldchest'], pedidos: ['Pedidos', 'scroll'], guias: ['Guías', 'book'],
   galeria: ['Galería', 'gem'], encuestas: ['Encuestas', 'map'], insignias: ['Insignias', 'crown'], canales: ['Canales', 'amulet'],
   guardados: ['Guardados', 'chest'], perfil: ['Perfil', 'crown'], juegos: ['Juegos', 'bomb'], creditos: ['Créditos', 'key'], admin: ['Panel admin', 'ankh']
 };
@@ -1314,7 +1327,46 @@ function userRow(u) {
   return `<div><span class="row">${avatar(u.av)}<b>${esc(u.name)}</b>${u.owner ? '<span class="tag hot">DUEÑO</span>' : u.role === 'admin' ? '<span class="tag">ADMIN</span>' : ''}${u.blocked ? '<span class="tag">Bloqueado</span>' : ''}</span>${other ? `<span class="row">${isOwner() ? btn('role', u.role === 'admin' ? 'Quitar admin' : 'Subir a admin') : ''}${btn('block', u.blocked ? 'Desbloquear' : 'Bloquear')}${isOwner() ? btn('delUser', '🗑️ Borrar cuenta') : ''}</span>` : ''}</div>`;
 }
 
+/* ---------- avisos ---------- */
+const seenName = () => 'avisos-' + (ME ? ME.id : 'invitado');
+// la primera vez se marcan como nuevos los de los dos últimos días
+const seenAt = () => { let t = Number(pref.get(seenName(), 0)); if (!t) pref.set(seenName(), t = Date.now() - 1728e5); return t; };
+const ownThing = () => new Set([...D.posts, ...D.opinions, ...D.photos, ...D.requests, ...D.guides, ...D.comments].filter(x => x.uid === ME?.id).map(x => x.id));
+function avisos() {
+  if (!D) return [];
+  const mine = ownThing(), other = x => !ME || x.uid !== ME.id, short = t => (t || '').length > 70 ? t.slice(0, 70) + '…' : t || '';
+  const list = [];
+  const add = (x, icon, head, text) => list.push({ id: x.id, ts: x.ts, icon, head, text: short(text) });
+  if (ME) D.comments.filter(c => c.uid !== ME.id && (mine.has(c.parent) || mine.has(c.target)))
+    .forEach(c => add(c, 'potion', `${user(c.uid).name} ${mine.has(c.parent) ? 'respondió tu comentario' : 'comentó tu publicación'}`, c.text));
+  D.posts.filter(other).forEach(p => add(p, 'scroll', 'Aviso nuevo', p.title));
+  D.mods.filter(other).forEach(m => add(m, 'goldchest', 'Mod nuevo', m.name));
+  D.guides.filter(other).forEach(g => add(g, 'book', 'Guía nueva', g.title));
+  D.videos.forEach(v => add(v, 'amulet', `Video nuevo de ${v.channel}`, v.title));
+  return list.sort((a, b) => b.ts - a.ts).slice(0, 40);
+}
+function openAviso(id) {
+  const video = D.videos.find(v => v.id === id);
+  if (video) { if (url(video.link)) window.open(url(video.link), '_blank', 'noopener'); return; }
+  if (D.mods.some(m => m.id === id)) { location.hash = 'mods'; return setTimeout(() => modModal(id), 60); }
+  if (D.guides.some(g => g.id === id)) { location.hash = 'guias'; return setTimeout(() => guideModal(id), 60); }
+  const c = D.comments.find(x => x.id === id), target = c ? c.target : id;
+  if (c) openThreads.add(target);
+  if (D.posts.some(p => p.id === target) || D.opinions.some(p => p.id === target)) { location.hash = 'p-' + target; return; }
+  if (D.photos.some(p => p.id === target)) { location.hash = 'galeria'; return setTimeout(() => photoModal(target), 60); }
+  if (D.guides.some(g => g.id === target)) { location.hash = 'guias'; return setTimeout(() => guideModal(target), 60); }
+  if (D.mods.some(m => m.id === target)) { location.hash = 'mods'; return setTimeout(() => modModal(target), 60); }
+  if (D.requests.some(r => r.id === target)) location.hash = 'pedidos';
+}
+
 const VIEWS = {
+  avisos() {
+    const list = avisos(), since = seenAt();
+    pref.set(seenName(), Date.now());
+    return sign('potion', 'Avisos', ME ? 'Respuestas, mods, guías, anuncios y videos nuevos.' : 'Entra a tu cuenta para ver también tus respuestas.') +
+      (list.length ? `<div class="card avisos">${list.map(a => `<button class="aviso ${a.ts > since ? 'nuevo' : ''}" data-a="aviso" data-id="${a.id}">${img(a.icon)}<span><b>${esc(a.head)}</b><span>${esc(a.text)}</span><span class="muted">${ago(a.ts)}</span></span>${a.ts > since ? '<em class="tag hot">NUEVO</em>' : ''}</button>`).join('')}</div>`
+        : empty('potion', 'Todavía no tienes avisos.'));
+  },
   inicio() {
     const posts = [...D.posts, ...D.opinions].sort((a, b) => (!!b.pinned - !!a.pinned) || (b.ts - a.ts));
     const poll = D.polls.find(p => p.open);
@@ -1405,7 +1457,7 @@ const BIOMES = {
   city: { n: 'La Ciudad Enana', mobs: ['monk', 'golem', 'warlock', 'ghoul'], spark: '#7fd4ff' },
   halls: { n: 'Los Salones Demoníacos', mobs: ['eye', 'succubus', 'scorpio', 'ripper'], spark: '#ff5a3c' }
 };
-const PAGE_BIOME = { inicio: 'sewers', mods: 'prison', guias: 'caves', juegos: 'city', pedidos: 'halls', encuestas: 'halls', galeria: 'halls', guardados: 'halls', perfil: 'sewers', canales: 'halls', insignias: 'halls', creditos: 'halls', admin: 'halls' };
+const PAGE_BIOME = { inicio: 'sewers', avisos: 'sewers', mods: 'prison', guias: 'caves', juegos: 'city', pedidos: 'halls', encuestas: 'halls', galeria: 'halls', guardados: 'halls', perfil: 'sewers', canales: 'halls', insignias: 'halls', creditos: 'halls', admin: 'halls' };
 function mob(name, k, a, b, t, d, extra = '') {
   const [w, h, n] = MOBS[name];
   // Los dibujos miran a la derecha: el recorrido siempre se escribe de izquierda a derecha.
@@ -1456,8 +1508,9 @@ function scene(r) {
 }
 
 /* ---------- dibujar ---------- */
-const route = () => { const r = location.hash.slice(1); return r.startsWith('u-') ? 'perfil' : VIEWS[r] ? r : 'inicio'; };
+const route = () => { const r = location.hash.slice(1); return r.startsWith('a-') ? 'avisos' : r.startsWith('u-') ? 'perfil' : VIEWS[r] ? r : 'inicio'; };
 function showLinked() {
+  if (location.hash.startsWith('#a-')) return openAviso(location.hash.slice(3));
   if (location.hash.startsWith('#p-')) setTimeout(() => document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: 'center' }), 80);
 }
 const navLink = r => `<a class="nav ${route() === r ? 'on' : ''}" href="#${r}">${img(PAGES[r][1])}${PAGES[r][0]}</a>`;
@@ -1466,13 +1519,17 @@ function render() {
   if (r === 'perfil') PAGE_BIOME.perfil = BIOMES[profileUser()?.cover] ? profileUser().cover : 'sewers';
   scene(r);
   $('#me').innerHTML = ME ? `${avatar(ME.av)}<span>${esc(ME.name)}</span>` : `${avatar(5)}<span>Invitado</span>`;
-  const groups = [['Comunidad', ['inicio', 'pedidos', 'encuestas', 'galeria', 'guardados']], ['Mazmorra', ['mods', 'guias', 'juegos']], ['Más', ['canales', 'insignias']]];
+  const groups = [['Comunidad', ['inicio', 'avisos', 'pedidos', 'encuestas', 'galeria', 'guardados']], ['Mazmorra', ['mods', 'guias', 'juegos']], ['Más', ['canales', 'insignias']]];
   document.documentElement.style.setProperty('--art', `url(${A[PAGE_BIOME[r]]})`);
   $('#left').innerHTML = `<nav class="card side scened">${isAdmin() ? navLink('admin') : ''}${groups.map(([n, l]) => `<details open><summary>${n}</summary>${l.map(navLink).join('')}</details>`).join('')}</nav>`;
   const [top, ...others] = D.channels;
   $('#right').innerHTML = `<div class="card rail scened"><div class="rail-title"><h3>▶ Último video</h3><a class="link" href="#canales">Ver todo</a></div>${top ? channelBlock(top) : '<p class="muted">Sin canales.</p>'}
     ${others.slice(0, 2).map(c => `<a class="mini" ${url(c.video || c.link) ? `href="${esc(url(c.video || c.link))}" target="_blank" rel="noopener"` : 'href="#canales"'}>${channelPic(c)}<b>${esc(c.name)}</b><em>▶</em></a>`).join('')}</div>${waButton()}`;
   $('#view').innerHTML = VIEWS[r]();
+  const nuevos = avisos().filter(a => a.ts > seenAt()).length;
+  $('#bellN').hidden = !nuevos; $('#bellN').textContent = nuevos > 9 ? '9+' : nuevos;
+  // la app del celular necesita saber quién eres para avisarte de tus respuestas
+  window.CPDApp?.usuario(ME ? ME.id : '');
   $('#tabs').innerHTML = ['inicio', 'mods', 'guias', 'juegos'].map(k => `<a class="${r === k ? 'on' : ''}" href="#${k}">${img(PAGES[k][1])}${k === 'mods' ? 'Mods' : PAGES[k][0]}</a>`).join('') +
     `<button data-a="more" class="${['inicio', 'mods', 'guias', 'juegos'].includes(r) ? '' : 'on'}">${img('chest')}Más</button>`;
   document.title = (r === 'inicio' ? '' : PAGES[r][0] + ' · ') + 'Comunidad de Pixel Dungeon';
@@ -1549,7 +1606,7 @@ function accountModal() {
     ${ME ? '<button class="btn alt" data-a="logout">Cerrar sesión</button>' : ''}</div>`);
 }
 function moreModal() {
-  openModal(() => `<h2 style="margin-bottom:10px">Más rincones</h2>${(isAdmin() ? ['admin'] : []).concat(['pedidos', 'encuestas', 'galeria', 'guardados', 'canales', 'insignias', 'creditos']).map(r => `<a class="nav" href="#${r}" data-a="close">${img(PAGES[r][1])}${PAGES[r][0]}</a>`).join('')}<div style="margin-top:10px">${waButton()}</div>`);
+  openModal(() => `<h2 style="margin-bottom:10px">Más rincones</h2>${(isAdmin() ? ['admin'] : []).concat(['avisos', 'pedidos', 'encuestas', 'galeria', 'guardados', 'canales', 'insignias', 'creditos']).map(r => `<a class="nav" href="#${r}" data-a="close">${img(PAGES[r][1])}${PAGES[r][0]}</a>`).join('')}<div style="margin-top:10px">${waButton()}</div>`);
   $('.box').classList.add('scened');
 }
 
@@ -1600,6 +1657,7 @@ function celebrate(before) {
   if (myBadges() > before) { play('badge'); toast('¡Ganaste una insignia!', 'crown'); }
 }
 const ACT = {
+  aviso: d => openAviso(d.id),
   editProfile: profileModal,
   noCover: () => { pdraft.coverImg = ''; $('#pCover').value = ''; drawCover(); },
   profileTab: d => { profileTab = d.k; render(); },
