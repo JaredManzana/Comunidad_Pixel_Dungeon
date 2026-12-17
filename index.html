@@ -503,6 +503,13 @@ aside{max-height:calc(100vh / var(--z,1) - 96px)}
 .aviso.nuevo{border-color:var(--accent)}
 .aviso img{width:32px;height:32px;flex:none;object-fit:contain}
 .aviso>span{flex:1;min-width:0;display:grid;overflow-wrap:anywhere}
+
+.gtabs{margin:0 0 12px}.gcard .cover{height:150px;object-fit:cover;image-rendering:pixelated}.glive{margin-bottom:12px}.glive h3{margin-bottom:6px}
+.gfriend,.grow{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:2px dashed var(--line);color:inherit;text-decoration:none}.gfriend:last-child,.grow:last-child{border-bottom:0}
+.gfriend>span:not(.av){flex:1;min-width:0;display:flex;flex-direction:column}.grow b{width:30px;text-align:center}.grow>span:not(.av){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.grow em{font-style:normal;font-weight:800;color:var(--gold)}
+.grow.yo{background:var(--card2);border-radius:8px;padding-left:6px;padding-right:6px}.granking h3{margin-bottom:6px}
+#inv{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:60;width:min(520px,94vw)}#inv:empty{display:none}
+.invban{display:flex;align-items:center;gap:10px;border-color:var(--gold)}.invban>span:not(.av){flex:1}
 </style>
 </head>
 <body>
@@ -1277,6 +1284,7 @@ function profileView() {
     <div class="p-stats">${[[posts.length, 'publicaciones'], [comms, 'comentarios'], [got, 'reacciones'], [badges.length, 'insignias']].map(([n, t]) => `<div><b>${n}</b><small>${t}</small></div>`).join('')}</div>
     ${own ? '<button class="btn full" data-a="editProfile">✏️ Editar perfil</button>' : ''}
   </div>
+  ${gamesProfile(u)}
   <div class="card"><div class="rail-title"><h3>🏅 Vitrina de insignias</h3><a class="link" href="#insignias">Ver todas</a></div>
     ${badges.length ? `<div class="showcase">${badges.map(b => `<span title="${b.n}: ${b.d}">${img(b.i)}<small>${b.n}</small></span>`).join('')}</div>` : '<p class="muted">Aún no ha ganado insignias.</p>'}</div>
   <div class="chips">${tabs.map(([k, n, c]) => `<button class="chip ${profileTab === k ? 'on' : ''}" data-a="profileTab" data-k="${k}">${n} (${c})</button>`).join('')}</div>
@@ -1359,6 +1367,118 @@ function openAviso(id) {
   if (D.requests.some(r => r.id === target)) location.hash = 'pedidos';
 }
 
+/* ---------- JUEGOS (tarjetas, ranking, mis partidas, conectados e invitaciones) ---------- */
+const GAME_LIST = [
+  { id: 'duenos-de-la-mazmorra', n: 'Dueños de la Mazmorra', d: 'Compra salas, cobra alquiler, levanta castillos y deja sin una moneda a los demás.', pic: 'duenos-de-la-mazmorra/img/portada.png', k: 'wins', who: '2 a 8 · en línea' },
+  { id: 'pueblos', n: 'Pueblos y Caminos', d: 'Junta recursos en la isla, haz cambios con los demás y construye antes que nadie.', pic: 'pueblos/img/portada.png', k: 'wins', who: '2 a 4 · en línea' },
+  { id: 'batalla-naval', n: 'Batalla Naval', d: 'Esconde tu flota y hunde la del otro. Tres niveles, con islas y rocas en el difícil.', pic: 'batalla-naval/img/portada.png', k: 'wins', who: '2 jugadores · en línea' },
+  { id: 'shattered-ancient', n: 'Shattered Ancient', d: 'Elige tu héroe, sube de nivel y derriba la base enemiga. Contra bots o amigos.', pic: 'comun/img/portada_ancient.png', k: 'wins', who: 'Equipos · en línea' },
+  { id: 'coronas-de-niebla', n: 'Coronas de Niebla', d: 'Levanta tu base, junta oro y madera, saca héroes y conquista.', pic: 'comun/img/portada_coronas.png', k: 'wins', who: 'Estrategia · en línea' },
+  { id: 'siesta-de-cangrejos', n: 'Siesta de Cangrejos', d: 'Un buscaminas tranquilo: destapa la arena sin despertar a los cangrejos.', pic: 'comun/img/portada_siesta.png', k: 'time', who: '1 jugador', modos: [['pequena', 'Pequeña'], ['mediana', 'Mediana'], ['grande', 'Grande']] },
+  { id: 'tesoro-rey-rata', n: 'El Tesoro del Rey Rata', d: 'Recoge las monedas del calabozo y llévaselas al Rey. Sin reloj y sin perder.', pic: 'comun/img/portada_rey.png', k: 'score', who: '1 jugador' }
+];
+const gameOf = id => GAME_LIST.find(g => g.id === id);
+const GJ = { tab: 'juegos', rank: 'siesta-de-cangrejos', modo: 'pequena', sum: null, mine: null, live: null, at: 0, loading: false };
+const fmtTime = s => { s = Math.round(Number(s) || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const recordText = (g, r) => g.k === 'time' ? fmtTime(r.mejor_min) : g.k === 'score' ? (r.mejor_max | 0) + ' monedas' : r.victorias + ' victorias';
+
+async function loadGames(force) {
+  if (!online() || GJ.loading || (!force && Date.now() - GJ.at < 15000)) return;
+  GJ.loading = true;
+  try {
+    const sum = await api('/rest/v1/resumen_jugadores?select=*&limit=1000');
+    GJ.sum = Array.isArray(sum) ? sum : [];
+    if (ME) {
+      GJ.mine = await api('/rest/v1/partidas?select=juego,resultado,puntaje,detalle,creado&usuario=eq.' + ME.id + '&order=creado.desc&limit=30');
+      const since = new Date(Date.now() - 100000).toISOString();
+      GJ.live = (await api('/rest/v1/conectados?select=usuario,juego,sala&visto=gt.' + encodeURIComponent(since) + '&usuario=neq.' + ME.id)) || [];
+    }
+    GJ.at = Date.now();
+  } catch (e) { GJ.sum = GJ.sum || []; GJ.err = true; GJ.at = Date.now(); }
+  GJ.loading = false;
+  const r = route();
+  if ((r === 'juegos' || r === 'perfil') && !modalDraw && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) render();
+}
+
+const gameLink = (g, sala) => GAMES + g.id + '/' + (sala ? '?sala=' + encodeURIComponent(sala) : '');
+function gamesTabs() {
+  return `<div class="chips gtabs">${[['juegos', 'Juegos'], ['ranking', 'Ranking'], ['mis', 'Mis partidas']].map(([k, n]) => `<button class="chip ${GJ.tab === k ? 'on' : ''}" data-a="gtab" data-k="${k}">${n}</button>`).join('')}</div>`;
+}
+function gamesLive() {
+  if (!ME) return `<div class="card glive"><p><b>Juega sin cuenta o crea una</b> para guardar tus récords, ver el ranking con tu nombre y recibir invitaciones de tus amigos.</p><button class="btn sm" data-a="login">Crear cuenta o entrar</button></div>`;
+  const live = (GJ.live || []).filter(c => D.users.some(u => u.id === c.usuario));
+  if (!live.length) return `<div class="card glive"><p class="muted">Nadie más está conectado ahora. Abre una sala y toca tu icono dentro del juego para invitar a tus amigos cuando se conecten.</p></div>`;
+  return `<div class="card glive"><h3>🟢 Conectados ahora</h3>${live.map(c => {
+    const u = user(c.usuario), g = c.juego && gameOf(c.juego);
+    return `<div class="gfriend">${avatar(u.av)}<span><b>${esc(u.name)}</b><small class="muted">${g ? (c.sala ? 'en una sala de ' + esc(g.n) : 'jugando ' + esc(g.n)) : 'en la comunidad'}</small></span>${g && c.sala ? `<a class="btn sm" href="${gameLink(g, c.sala)}">Unirme</a>` : ''}</div>`;
+  }).join('')}</div>`;
+}
+function gamesCards() {
+  const mine = id => (GJ.sum || []).filter(r => ME && r.usuario === ME.id && r.juego === id);
+  return `<div class="grid two gcards">${GAME_LIST.map(g => {
+    const m = mine(g.id), best = g.k === 'time' ? m.filter(r => r.mejor_min != null).sort((a, b) => a.mejor_min - b.mejor_min)[0] : g.k === 'score' ? m[0] : null;
+    const wins = m.reduce((s, r) => s + r.victorias, 0), played = m.reduce((s, r) => s + r.jugadas, 0);
+    const stat = !ME ? '' : g.k === 'wins' ? (played ? `<span class="tag ok">${wins} victorias de ${played}</span>` : '<span class="tag">Aún sin partidas</span>')
+      : (best && (best.mejor_min != null || best.mejor_max != null) ? `<span class="tag ok">Tu récord: ${recordText(g, best)}</span>` : '<span class="tag">Sin récord todavía</span>');
+    return `<div class="card post gcard"><img class="cover" src="${GAMES + g.pic}" alt="" loading="lazy"><div class="in"><h3>${esc(g.n)}</h3><p>${esc(g.d)}</p>
+      <div class="row" style="margin:8px 0;gap:6px;flex-wrap:wrap"><span class="tag">${esc(g.who)}</span>${stat}</div>
+      <a class="btn full" href="${gameLink(g)}">${img('sword')}¡A jugar!</a></div></div>`;
+  }).join('')}</div>`;
+}
+function gamesRanking() {
+  const g = gameOf(GJ.rank);
+  if (g.modos && !g.modos.some(m => m[0] === GJ.modo)) GJ.modo = g.modos[0][0];
+  let rows = (GJ.sum || []).filter(r => r.juego === g.id && (!g.modos || r.modo === GJ.modo));
+  if (g.k === 'wins') { const t = {}; rows.forEach(r => { t[r.usuario] = t[r.usuario] || { usuario: r.usuario, victorias: 0, jugadas: 0 }; t[r.usuario].victorias += r.victorias; t[r.usuario].jugadas += r.jugadas; }); rows = Object.values(t).filter(r => r.victorias > 0).sort((a, b) => b.victorias - a.victorias || a.jugadas - b.jugadas); }
+  else if (g.k === 'time') rows = rows.filter(r => r.mejor_min != null).sort((a, b) => a.mejor_min - b.mejor_min);
+  else rows = rows.filter(r => r.mejor_max != null).sort((a, b) => b.mejor_max - a.mejor_max);
+  const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1) + '.';
+  return `<div class="chips gtabs">${GAME_LIST.map(x => `<button class="chip ${x.id === g.id ? 'on' : ''}" data-a="grank" data-k="${x.id}">${esc(x.n)}</button>`).join('')}</div>
+  ${g.modos ? `<div class="chips gtabs">${g.modos.map(([k, n]) => `<button class="chip ${GJ.modo === k ? 'on' : ''}" data-a="gmodo" data-k="${k}">${n}</button>`).join('')}</div>` : ''}
+  <div class="card granking"><h3>${esc(g.n)} · ${g.k === 'time' ? 'Mejores tiempos' : g.k === 'score' ? 'Más monedas' : 'Más victorias'}</h3>
+  ${GJ.sum === null ? '<p class="muted">Cargando…</p>' : rows.length ? rows.slice(0, 20).map((r, i) => { const u = user(r.usuario); return `<a class="grow ${ME && ME.id === r.usuario ? 'yo' : ''}" href="#u-${r.usuario}"><b>${medal(i)}</b>${avatar(u.av)}<span>${esc(u.name)}</span><em>${recordText(g, r)}</em></a>`; }).join('') : '<p class="muted">Todavía nadie. ¡Sé el primero en aparecer aquí!</p>'}
+  ${ME ? '' : '<p class="muted" style="margin-top:10px">Crea una cuenta para que tus récords cuenten.</p>'}</div>`;
+}
+function gamesMine() {
+  if (!ME) return empty('key', 'Crea una cuenta para guardar tus partidas y récords.') + '<button class="btn full" data-a="login">Crear cuenta o entrar</button>';
+  const list = GJ.mine || [];
+  const res = { victoria: ['Victoria', 'ok'], derrota: ['Derrota', ''], record: ['Récord', 'ok'] };
+  return `<div class="card"><h3>Tus partidas recientes</h3>${GJ.mine === null ? '<p class="muted">Cargando…</p>' : list.length ? list.map(p => {
+    const g = gameOf(p.juego); if (!g) return '';
+    const txt = p.resultado === 'record' ? (g.k === 'time' ? fmtTime(p.puntaje) : (p.puntaje | 0) + ' monedas') : '';
+    return `<div class="grow"><span style="flex:1"><b>${esc(g.n)}</b><small class="muted"> · ${ago(Date.parse(p.creado))}</small></span><span class="tag ${res[p.resultado][1]}">${res[p.resultado][0]}${txt ? ' · ' + txt : ''}</span></div>`;
+  }).join('') : '<p class="muted">Todavía no hay partidas guardadas. Entra a un juego con tu cuenta y juega.</p>'}</div>`;
+}
+function gamesProfile(u) {
+  if (!u || u.virtual || !GJ.sum) return '';
+  const rows = GJ.sum.filter(r => r.usuario === u.id);
+  if (!rows.length) return '';
+  return `<div class="card"><h3>🎮 Juegos</h3>${GAME_LIST.map(g => {
+    const m = rows.filter(r => r.juego === g.id); if (!m.length) return '';
+    if (g.k === 'wins') { const w = m.reduce((s, r) => s + r.victorias, 0), j = m.reduce((s, r) => s + r.jugadas, 0); return j ? `<div class="grow"><span style="flex:1">${esc(g.n)}</span><em>${w} victorias de ${j}</em></div>` : ''; }
+    if (g.k === 'time') return m.filter(r => r.mejor_min != null).map(r => `<div class="grow"><span style="flex:1">${esc(g.n)} · ${(g.modos.find(x => x[0] === r.modo) || [0, r.modo])[1]}</span><em>${fmtTime(r.mejor_min)}</em></div>`).join('');
+    return m[0].mejor_max != null ? `<div class="grow"><span style="flex:1">${esc(g.n)}</span><em>${m[0].mejor_max | 0} monedas</em></div>` : '';
+  }).join('')}</div>`;
+}
+/* latido (para aparecer conectado) e invitaciones que me llegan estando en la comunidad */
+const seenInv = {};
+async function gamePulse() {
+  if (!online() || !ME || document.hidden) return;
+  api('/rest/v1/rpc/latido', { body: { p_juego: '', p_sala: '' } }).catch(() => {});
+  try {
+    const since = new Date(Date.now() - 600000).toISOString();
+    const inv = await api('/rest/v1/invitaciones?select=id,de,juego,sala&para=eq.' + ME.id + '&creado=gt.' + encodeURIComponent(since) + '&order=creado.desc&limit=3');
+    (inv || []).forEach(iv => { if (!seenInv[iv.id] && gameOf(iv.juego)) { seenInv[iv.id] = 1; showInvite(iv); } });
+  } catch (e) {}
+}
+function showInvite(iv) {
+  const g = gameOf(iv.juego), u = user(iv.de);
+  let box = $('#inv'); if (!box) { box = document.createElement('div'); box.id = 'inv'; document.body.appendChild(box); }
+  box.innerHTML = `<div class="card invban">${avatar(u.av)}<span><b>${esc(u.name)}</b> te invita a jugar <b>${esc(g.n)}</b></span><a class="btn sm" data-a="invGo" href="${gameLink(g, iv.sala)}" data-id="${iv.id}">Unirme</a><button class="btn alt sm" data-a="invNo" data-id="${iv.id}">No</button></div>`;
+  play('levelup');
+}
+setInterval(gamePulse, 8000);
+
 const VIEWS = {
   avisos() {
     const list = avisos(), since = seenAt();
@@ -1425,9 +1545,8 @@ const VIEWS = {
     (D.channels.length ? `<div class="grid">${D.channels.map(c => `<div class="card">${channelBlock(c, true)}</div>`).join('')}</div>` : empty('amulet', 'No hay canales todavía.')) + waButton();
   },
   juegos() {
-    return sign('bomb', 'Juegos para pasar el rato', 'Cuando la mazmorra te gane, relájate un poco.') +
-    `<div class="card post"><img class="cover" src="${A.rogue}" alt=""><div class="in"><h3>Juegos Amigos</h3><p>Batalla Naval, Pueblos y Caminos y lo que vayamos agregando. Juega con tus amigos desde el navegador.</p>
-    <a class="btn full" style="margin-top:12px" href="${GAMES}" target="_blank" rel="noopener">${img('sword')}¡A jugar!</a></div></div>`;
+    return sign('bomb', 'Juegos para pasar el rato', 'Cuando la mazmorra te gane, relájate un poco.') + gamesTabs() +
+    (GJ.tab === 'ranking' ? gamesRanking() : GJ.tab === 'mis' ? gamesMine() : gamesLive() + gamesCards());
   },
   creditos() {
     return sign('key', 'Créditos', 'Al César lo que es del César.') +
@@ -1526,6 +1645,7 @@ function render() {
   $('#right').innerHTML = `<div class="card rail scened"><div class="rail-title"><h3>▶ Último video</h3><a class="link" href="#canales">Ver todo</a></div>${top ? channelBlock(top) : '<p class="muted">Sin canales.</p>'}
     ${others.slice(0, 2).map(c => `<a class="mini" ${url(c.video || c.link) ? `href="${esc(url(c.video || c.link))}" target="_blank" rel="noopener"` : 'href="#canales"'}>${channelPic(c)}<b>${esc(c.name)}</b><em>▶</em></a>`).join('')}</div>${waButton()}`;
   $('#view').innerHTML = VIEWS[r]();
+  if (r === 'juegos' || r === 'perfil') loadGames();
   const nuevos = avisos().filter(a => a.ts > seenAt()).length;
   $('#bellN').hidden = !nuevos; $('#bellN').textContent = nuevos > 9 ? '9+' : nuevos;
   // la app del celular necesita saber quién eres para avisarte de tus respuestas
@@ -1657,6 +1777,11 @@ function celebrate(before) {
   if (myBadges() > before) { play('badge'); toast('¡Ganaste una insignia!', 'crown'); }
 }
 const ACT = {
+  gtab: d => { GJ.tab = d.k; loadGames(true); render(); },
+  grank: d => { GJ.rank = d.k; render(); },
+  gmodo: d => { GJ.modo = d.k; render(); },
+  invGo: d => { api('/rest/v1/invitaciones?id=eq.' + d.id, { method: 'DELETE' }).catch(() => {}); },
+  invNo: d => { api('/rest/v1/invitaciones?id=eq.' + d.id, { method: 'DELETE' }).catch(() => {}); $('#inv').innerHTML = ''; },
   aviso: d => openAviso(d.id),
   editProfile: profileModal,
   noCover: () => { pdraft.coverImg = ''; $('#pCover').value = ''; drawCover(); },
