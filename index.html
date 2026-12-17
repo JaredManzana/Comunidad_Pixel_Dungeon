@@ -504,7 +504,7 @@ aside{max-height:calc(100vh / var(--z,1) - 96px)}
 .aviso img{width:32px;height:32px;flex:none;object-fit:contain}
 .aviso>span{flex:1;min-width:0;display:grid;overflow-wrap:anywhere}
 
-.gtabs{margin:0 0 12px}.gcard .cover{height:150px;object-fit:cover;image-rendering:pixelated}.glive{margin-bottom:12px}.glive h3{margin-bottom:6px}
+.goff{margin-top:8px}.goff .btn.sm{margin:2px 2px 0 0}.gbar{height:10px;background:var(--card2);border:2px solid var(--line);margin-bottom:4px}.gbar i{display:block;height:100%;background:var(--accent)}.gtabs{margin:0 0 12px}.gcard .cover{height:150px;object-fit:cover;image-rendering:pixelated}.glive{margin-bottom:12px}.glive h3{margin-bottom:6px}
 .gfriend,.grow{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:2px dashed var(--line);color:inherit;text-decoration:none}.gfriend:last-child,.grow:last-child{border-bottom:0}
 .gfriend>span:not(.av){flex:1;min-width:0;display:flex;flex-direction:column}.grow b{width:30px;text-align:center}.grow>span:not(.av){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.grow em{font-style:normal;font-weight:800;color:var(--gold)}
 .grow.yo{background:var(--card2);border-radius:8px;padding-left:6px;padding-right:6px}.granking h3{margin-bottom:6px}
@@ -1405,6 +1405,17 @@ async function loadGames(force) {
   if ((r === 'juegos' || r === 'perfil') && !modalDraw && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) render();
 }
 
+/* Juegos sin internet: solo dentro de la app (CPDApp). La app baja los archivos y los sirve sin conexión. */
+let OFF = {};
+const offState = () => { try { OFF = JSON.parse(window.CPDApp?.juegos?.() || '{}'); } catch (e) { OFF = {}; } return OFF; };
+function offBtn(g) {
+  if (!window.CPDApp?.juegos) return '';
+  const o = OFF[g.id] || {};
+  if (o.bajando != null) return `<div class="goff"><div class="gbar"><i style="width:${o.bajando}%"></i></div><small class="muted">Descargando ${o.bajando}%…</small> <button class="btn sm" data-a="offCancel" data-id="${g.id}">Cancelar</button></div>`;
+  if (o.mb != null) return `<div class="goff"><span class="tag ok">✔ Sin internet · ${o.mb} MB</span> <button class="btn sm" data-a="offGet" data-id="${g.id}">Actualizar</button> <button class="btn sm" data-a="offDel" data-id="${g.id}">Borrar</button></div>`;
+  return `<div class="goff"><button class="btn sm full" data-a="offGet" data-id="${g.id}">⬇ Descargar para jugar sin internet</button></div>`;
+}
+window.cpdJuegos = () => { offState(); if (route() === 'juegos' && GJ.tab === 'juegos' && !modalDraw) render(); };
 const gameLink = (g, sala) => GAMES + g.id + '/' + (sala ? '?sala=' + encodeURIComponent(sala) : '');
 function gamesTabs() {
   return `<div class="chips gtabs">${[['juegos', 'Juegos'], ['ranking', 'Ranking'], ['mis', 'Mis partidas']].map(([k, n]) => `<button class="chip ${GJ.tab === k ? 'on' : ''}" data-a="gtab" data-k="${k}">${n}</button>`).join('')}</div>`;
@@ -1419,6 +1430,7 @@ function gamesLive() {
   }).join('')}</div>`;
 }
 function gamesCards() {
+  offState();
   const mine = id => (GJ.sum || []).filter(r => ME && r.usuario === ME.id && r.juego === id);
   return `<div class="grid two gcards">${GAME_LIST.map(g => {
     const m = mine(g.id), best = g.k === 'time' ? m.filter(r => kOf(g, r.modo) === 'time' && r.mejor_min != null).sort((a, b) => a.mejor_min - b.mejor_min)[0] : g.k === 'score' ? m[0] : null;
@@ -1427,7 +1439,7 @@ function gamesCards() {
       : (best && (best.mejor_min != null || best.mejor_max != null) ? `<span class="tag ok">Tu récord: ${recordText(g, best)}</span>` : '<span class="tag">Sin récord todavía</span>');
     return `<div class="card post gcard"><img class="cover" src="${GAMES + g.pic}" alt="" loading="lazy"><div class="in"><h3>${esc(g.n)}</h3><p>${esc(g.d)}</p>
       <div class="row" style="margin:8px 0;gap:6px;flex-wrap:wrap"><span class="tag">${esc(g.who)}</span>${stat}</div>
-      <a class="btn full" href="${gameLink(g)}">${img('sword')}¡A jugar!</a></div></div>`;
+      <a class="btn full" href="${gameLink(g)}">${img('sword')}¡A jugar!</a>${offBtn(g)}</div></div>`;
   }).join('')}</div>`;
 }
 function gamesRanking() {
@@ -1782,6 +1794,9 @@ function celebrate(before) {
   if (myBadges() > before) { play('badge'); toast('¡Ganaste una insignia!', 'crown'); }
 }
 const ACT = {
+  offGet: d => { const g = gameOf(d.id); window.CPDApp.descargar(d.id, g ? g.n : d.id); toast('Descargando ' + (g ? g.n : 'juego') + '…'); cpdJuegos(); },
+  offDel: d => { if (confirm('¿Borrar la descarga? Podrás volver a bajarla cuando quieras.')) window.CPDApp.borrar(d.id); },
+  offCancel: d => { window.CPDApp.cancelar(d.id); },
   gtab: d => { GJ.tab = d.k; loadGames(true); render(); },
   grank: d => { GJ.rank = d.k; render(); },
   gmodo: d => { GJ.modo = d.k; render(); },
