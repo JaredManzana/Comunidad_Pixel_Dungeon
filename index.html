@@ -551,6 +551,28 @@ aside{max-height:calc(100vh / var(--z,1) - 96px)}
   <div class="acc"><a href="descarga/ComunidadPixelDungeon.apk" download id="apkBajar">Descargar APK</a><button type="button" id="apkNo">Ahora no</button></div>
 </div>
 <script>
+/* Actualización obligatoria de la app: la app v1 no tiene `juegos` en su puente CPDApp; la v2 sí. Si algún día sale una v3, añadir `version()` al puente y subir APP_MIN.
+   El enlace va a github.com (otro sitio) para que hasta la app vieja lo abra fuera, en el navegador, que sí descarga el APK. */
+(function () {
+  var APP_MIN = 2, APK = 'https://github.com/JaredManzana/Comunidad_Pixel_Dungeon/raw/main/descarga/ComunidadPixelDungeon.apk';
+  window.cpdForzarActualizar = function () {
+    var A = window.CPDApp; if (!A || document.getElementById('apkForzar')) return;
+    var v = A.version ? +A.version() : (A.juegos ? 2 : 1); if (v >= APP_MIN) return;
+    var d = document.createElement('div'); d.id = 'apkForzar'; d.setAttribute('role', 'alertdialog');
+    d.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(10,6,3,.96);display:flex;align-items:center;justify-content:center;padding:18px;font-family:inherit';
+    d.innerHTML = '<div style="max-width:380px;width:100%;background:var(--card,#e9dcb8);color:var(--ink,#2e2213);border:3px solid var(--gold,#8a5a00);border-bottom-width:7px;border-radius:14px;padding:20px 18px;text-align:center">'
+      + '<div style="font-size:42px;line-height:1">⬆️</div><b style="display:block;font-size:20px;margin:8px 0 6px;color:var(--title,#7a1f16)">Hay una versión nueva de la app</b>'
+      + '<p style="margin:0 0 14px;font-size:14px;line-height:1.4">Esta versión quedó vieja. La nueva deja <b>jugar sin internet</b> y mete los juegos en <b>pantalla completa</b>. Tienes que actualizarla para seguir.</p>'
+      + '<a id="apkAct" href="' + APK + '" style="display:block;background:var(--accent,#a8322a);color:var(--accent-ink,#fff4d8);font-weight:bold;font-size:16px;text-decoration:none;border:2px solid var(--line,#6e5a36);border-bottom-width:5px;border-radius:10px;padding:12px">Actualizar ahora</a>'
+      + '<p style="margin:12px 0 0;font-size:12px;color:var(--muted,#665332);line-height:1.35">Se descarga en tu navegador. Ábrela desde tus descargas y toca «Instalar» (si Android avisa de «origen desconocido», toca Permitir). Se instala encima y no pierdes tu cuenta.</p></div>';
+    document.body.appendChild(d);
+    document.getElementById('apkAct').onclick = function (e) { e.preventDefault(); location.href = APK; };
+  };
+  window.cpdForzarActualizar();
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) window.cpdForzarActualizar(); });
+})();
+</script>
+<script>
 /* Aviso para bajar la APK: solo en navegadores de Android (no dentro de la app, no en PC ni iPhone, donde no sirve). «Ahora no» lo oculta solo en esta visita; la próxima vuelve a salir. */
 (function () {
   var ua = navigator.userAgent, enApp = !!window.CPDApp || /; wv\)/.test(ua) || matchMedia('(display-mode: standalone)').matches;
