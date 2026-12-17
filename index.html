@@ -1375,12 +1375,17 @@ const GAME_LIST = [
   { id: 'shattered-ancient', n: 'Shattered Ancient', d: 'Elige tu héroe, sube de nivel y derriba la base enemiga. Contra bots o amigos.', pic: 'comun/img/portada_ancient.png', k: 'wins', who: 'Equipos · en línea' },
   { id: 'coronas-de-niebla', n: 'Coronas de Niebla', d: 'Levanta tu base, junta oro y madera, saca héroes y conquista.', pic: 'comun/img/portada_coronas.png', k: 'wins', who: 'Estrategia · en línea' },
   { id: 'siesta-de-cangrejos', n: 'Siesta de Cangrejos', d: 'Un buscaminas tranquilo: destapa la arena sin despertar a los cangrejos.', pic: 'comun/img/portada_siesta.png', k: 'time', who: '1 jugador', modos: [['pequena', 'Pequeña'], ['mediana', 'Mediana'], ['grande', 'Grande']] },
-  { id: 'tesoro-rey-rata', n: 'El Tesoro del Rey Rata', d: 'Recoge las monedas del calabozo y llévaselas al Rey. Sin reloj y sin perder.', pic: 'comun/img/portada_rey.png', k: 'score', who: '1 jugador' }
+  { id: 'tesoro-rey-rata', n: 'El Tesoro del Rey Rata', d: 'Recoge las monedas del calabozo y llévaselas al Rey. Sin reloj y sin perder.', pic: 'comun/img/portada_rey.png', k: 'score', who: '1 jugador' },
+  { id: 'shattered-knight', n: 'Shattered Knight', d: 'Mazmorras al estilo Soul Knight: 6 héroes, 27 armas, 20 jefes y una Avalancha de jefes sin parar.', pic: 'comun/img/portada_shattered_knight.png', k: 'time', who: '1 a 4 · en línea · récords en solitario',
+    modos: [['facil', 'Fácil'], ['normal', 'Normal'], ['dificil', 'Difícil'], ['pesadilla', 'Pesadilla'], ['calvario', 'Calvario'], ['imposible', 'Imposible'], ['avalancha', 'Avalancha']],
+    km: { imposible: ['score', 'pisos'], avalancha: ['score', 'jefes'] } }   // Fácil a Calvario: mejor tiempo de victoria; Imposible: más pisos; Avalancha: más jefes vencidos
 ];
 const gameOf = id => GAME_LIST.find(g => g.id === id);
 const GJ = { tab: 'juegos', rank: 'siesta-de-cangrejos', modo: 'pequena', sum: null, mine: null, live: null, at: 0, loading: false };
 const fmtTime = s => { s = Math.round(Number(s) || 0); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-const recordText = (g, r) => g.k === 'time' ? fmtTime(r.mejor_min) : g.k === 'score' ? (r.mejor_max | 0) + ' monedas' : r.victorias + ' victorias';
+const kOf = (g, modo) => (g.km && g.km[modo] && g.km[modo][0]) || g.k;                       // tipo de récord de cada modo (time, score o wins)
+const uOf = (g, modo) => (g.km && g.km[modo] && g.km[modo][1]) || 'monedas';                 // unidad del puntaje
+const recordText = (g, r) => { const k = kOf(g, r.modo); return k === 'time' ? fmtTime(r.mejor_min) : k === 'score' ? (r.mejor_max | 0) + ' ' + uOf(g, r.modo) : r.victorias + ' victorias'; };
 
 async function loadGames(force) {
   if (!online() || GJ.loading || (!force && Date.now() - GJ.at < 15000)) return;
@@ -1416,7 +1421,7 @@ function gamesLive() {
 function gamesCards() {
   const mine = id => (GJ.sum || []).filter(r => ME && r.usuario === ME.id && r.juego === id);
   return `<div class="grid two gcards">${GAME_LIST.map(g => {
-    const m = mine(g.id), best = g.k === 'time' ? m.filter(r => r.mejor_min != null).sort((a, b) => a.mejor_min - b.mejor_min)[0] : g.k === 'score' ? m[0] : null;
+    const m = mine(g.id), best = g.k === 'time' ? m.filter(r => kOf(g, r.modo) === 'time' && r.mejor_min != null).sort((a, b) => a.mejor_min - b.mejor_min)[0] : g.k === 'score' ? m[0] : null;
     const wins = m.reduce((s, r) => s + r.victorias, 0), played = m.reduce((s, r) => s + r.jugadas, 0);
     const stat = !ME ? '' : g.k === 'wins' ? (played ? `<span class="tag ok">${wins} victorias de ${played}</span>` : '<span class="tag">Aún sin partidas</span>')
       : (best && (best.mejor_min != null || best.mejor_max != null) ? `<span class="tag ok">Tu récord: ${recordText(g, best)}</span>` : '<span class="tag">Sin récord todavía</span>');
@@ -1430,12 +1435,12 @@ function gamesRanking() {
   if (g.modos && !g.modos.some(m => m[0] === GJ.modo)) GJ.modo = g.modos[0][0];
   let rows = (GJ.sum || []).filter(r => r.juego === g.id && (!g.modos || r.modo === GJ.modo));
   if (g.k === 'wins') { const t = {}; rows.forEach(r => { t[r.usuario] = t[r.usuario] || { usuario: r.usuario, victorias: 0, jugadas: 0 }; t[r.usuario].victorias += r.victorias; t[r.usuario].jugadas += r.jugadas; }); rows = Object.values(t).filter(r => r.victorias > 0).sort((a, b) => b.victorias - a.victorias || a.jugadas - b.jugadas); }
-  else if (g.k === 'time') rows = rows.filter(r => r.mejor_min != null).sort((a, b) => a.mejor_min - b.mejor_min);
+  else if (kOf(g, GJ.modo) === 'time') rows = rows.filter(r => r.mejor_min != null).sort((a, b) => a.mejor_min - b.mejor_min);
   else rows = rows.filter(r => r.mejor_max != null).sort((a, b) => b.mejor_max - a.mejor_max);
   const medal = i => ['🥇', '🥈', '🥉'][i] || (i + 1) + '.';
   return `<div class="chips gtabs">${GAME_LIST.map(x => `<button class="chip ${x.id === g.id ? 'on' : ''}" data-a="grank" data-k="${x.id}">${esc(x.n)}</button>`).join('')}</div>
   ${g.modos ? `<div class="chips gtabs">${g.modos.map(([k, n]) => `<button class="chip ${GJ.modo === k ? 'on' : ''}" data-a="gmodo" data-k="${k}">${n}</button>`).join('')}</div>` : ''}
-  <div class="card granking"><h3>${esc(g.n)} · ${g.k === 'time' ? 'Mejores tiempos' : g.k === 'score' ? 'Más monedas' : 'Más victorias'}</h3>
+  <div class="card granking"><h3>${esc(g.n)} · ${kOf(g, GJ.modo) === 'time' ? 'Mejores tiempos' : kOf(g, GJ.modo) === 'score' ? 'Más ' + uOf(g, GJ.modo) : 'Más victorias'}</h3>
   ${GJ.sum === null ? '<p class="muted">Cargando…</p>' : rows.length ? rows.slice(0, 20).map((r, i) => { const u = user(r.usuario); return `<a class="grow ${ME && ME.id === r.usuario ? 'yo' : ''}" href="#u-${r.usuario}"><b>${medal(i)}</b>${avatar(u.av)}<span>${esc(u.name)}</span><em>${recordText(g, r)}</em></a>`; }).join('') : '<p class="muted">Todavía nadie. ¡Sé el primero en aparecer aquí!</p>'}
   ${ME ? '' : '<p class="muted" style="margin-top:10px">Crea una cuenta para que tus récords cuenten.</p>'}</div>`;
 }
@@ -1445,7 +1450,7 @@ function gamesMine() {
   const res = { victoria: ['Victoria', 'ok'], derrota: ['Derrota', ''], record: ['Récord', 'ok'] };
   return `<div class="card"><h3>Tus partidas recientes</h3>${GJ.mine === null ? '<p class="muted">Cargando…</p>' : list.length ? list.map(p => {
     const g = gameOf(p.juego); if (!g) return '';
-    const txt = p.resultado === 'record' ? (g.k === 'time' ? fmtTime(p.puntaje) : (p.puntaje | 0) + ' monedas') : '';
+    const pm = p.detalle && p.detalle.modo, txt = p.resultado === 'record' ? (kOf(g, pm) === 'time' ? fmtTime(p.puntaje) : (p.puntaje | 0) + ' ' + uOf(g, pm)) + (g.modos && pm ? ' · ' + ((g.modos.find(x => x[0] === pm) || [0, pm])[1]) : '') : '';
     return `<div class="grow"><span style="flex:1"><b>${esc(g.n)}</b><small class="muted"> · ${ago(Date.parse(p.creado))}</small></span><span class="tag ${res[p.resultado][1]}">${res[p.resultado][0]}${txt ? ' · ' + txt : ''}</span></div>`;
   }).join('') : '<p class="muted">Todavía no hay partidas guardadas. Entra a un juego con tu cuenta y juega.</p>'}</div>`;
 }
@@ -1456,7 +1461,7 @@ function gamesProfile(u) {
   return `<div class="card"><h3>🎮 Juegos</h3>${GAME_LIST.map(g => {
     const m = rows.filter(r => r.juego === g.id); if (!m.length) return '';
     if (g.k === 'wins') { const w = m.reduce((s, r) => s + r.victorias, 0), j = m.reduce((s, r) => s + r.jugadas, 0); return j ? `<div class="grow"><span style="flex:1">${esc(g.n)}</span><em>${w} victorias de ${j}</em></div>` : ''; }
-    if (g.k === 'time') return m.filter(r => r.mejor_min != null).map(r => `<div class="grow"><span style="flex:1">${esc(g.n)} · ${(g.modos.find(x => x[0] === r.modo) || [0, r.modo])[1]}</span><em>${fmtTime(r.mejor_min)}</em></div>`).join('');
+    if (g.k === 'time') return m.filter(r => (kOf(g, r.modo) === 'time' ? r.mejor_min : r.mejor_max) != null).map(r => `<div class="grow"><span style="flex:1">${esc(g.n)} · ${(g.modos.find(x => x[0] === r.modo) || [0, r.modo])[1]}</span><em>${recordText(g, r)}</em></div>`).join('');
     return m[0].mejor_max != null ? `<div class="grow"><span style="flex:1">${esc(g.n)}</span><em>${m[0].mejor_max | 0} monedas</em></div>` : '';
   }).join('')}</div>`;
 }

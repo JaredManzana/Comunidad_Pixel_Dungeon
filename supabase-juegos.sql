@@ -6,7 +6,7 @@
 create table if not exists public.partidas (
   id bigint generated always as identity primary key,
   usuario uuid not null default auth.uid() references auth.users on delete cascade,
-  juego text not null check (juego in ('pueblos','batalla-naval','shattered-ancient','coronas-de-niebla','siesta-de-cangrejos','tesoro-rey-rata','duenos-de-la-mazmorra')),
+  juego text not null check (juego in ('pueblos','batalla-naval','shattered-ancient','coronas-de-niebla','siesta-de-cangrejos','tesoro-rey-rata','duenos-de-la-mazmorra','shattered-knight')),
   resultado text not null check (resultado in ('victoria','derrota','record')),
   puntaje numeric not null default 0 check (puntaje >= 0 and puntaje <= 1000000),
   detalle jsonb not null default '{}' check (octet_length(detalle::text) < 1500),
@@ -24,6 +24,11 @@ begin
   if new.resultado = 'record' then
     if new.juego = 'siesta-de-cangrejos' and (new.puntaje < 3 or new.puntaje > 36000) then raise exception 'tiempo imposible'; end if;
     if new.juego = 'tesoro-rey-rata' and new.puntaje > 20000 then raise exception 'puntaje imposible'; end if;
+    if new.juego = 'shattered-knight' then
+      if new.detalle->>'modo' in ('imposible','avalancha') then
+        if new.puntaje > 500 then raise exception 'puntaje imposible'; end if;
+      elsif new.puntaje < 45 or new.puntaje > 36000 then raise exception 'tiempo imposible'; end if;
+    end if;
   end if;
   if exists (select 1 from partidas where usuario = new.usuario and juego = new.juego and creado > now() - interval '3 seconds') then
     raise exception 'demasiado rápido';
